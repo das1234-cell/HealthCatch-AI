@@ -1,252 +1,210 @@
-# 🧠 HealthCatch AI — Health & Wellness Platform
+# HealthCatch AI
 
-![React](https://img.shields.io/badge/Frontend-React%20%7C%20Vite%20%7C%20TailwindCSS-teal)
-![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python-green)
-![Gemini AI](https://img.shields.io/badge/AI-Google%20Gemini%20API-orange)
-![Firebase](https://img.shields.io/badge/Auth-Firebase-yellow)
-
-**HealthCatch AI** is a full-stack health & wellness platform — an AI
-counselor chat, a social "Health Circle" feed, doctor booking, healthcare
-job listings, and more — built with React + Vite on the frontend, FastAPI on
-the backend, Firebase for authentication, and Google's Gemini API for the
-AI chat.
+Personal health tracking, multimodal Gemini clinical guidance, live browser telehealth, Firebase + Email OTP/Link verification, and Supabase-backed account governance with 14-day deletion recovery and a dual-authenticated stealth Admin Console, built on React, Vite, FastAPI, and Vercel Services.
 
 ---
 
-## ✨ Features
+## Features & Architecture
 
-- **AI Health Coach** — real-time chat backed by Gemini, supports text and
-  image/file attachments (e.g. a prescription photo), with automatic
-  fallback across multiple Gemini models if one is unavailable.
-- **Firebase Authentication** — email/password (with email verification) and
-  Google sign-in, plus a working "Forgot password?" flow.
-- **Health Circle** — a social feed with Like/Follow/Share, connection
-  requests, and suggestions, all with working state (not just decoration).
-- **Consult Doctors** — browse doctors and book appointments / start a video
-  consult.
-- **Healthcare Jobs** — browse and apply to listings.
-- **Health Identity, Smart Challenges, Professional Network, Health Groups**
-  — additional dashboard sections.
-- **Interactive 3D landing page** — a scroll-driven DNA helix background
-  (react-three-fiber), plus a draggable scroll rail on the left.
-- **Fully responsive** — the dashboard sidebar becomes a slide-out drawer
-  below 900px width, with a second, differently-styled draggable scroll rail
-  on the right for dashboard content.
-- **Dark/light mode**, toast notifications for user feedback, and a
-  `/health` endpoint on the backend for quick connectivity checks.
+- **Dashboard & Biometrics ([DashboardApp.jsx](frontend/src/components/DashboardApp.jsx))** — track hydration, daily steps, sleep hours, mood, allergies, and medications with per-user persistence (`localStorage` scoped per UID), a rolling 7-day SVG activity chart, and the **AI Health Assistant** positioned right at the top of the Overview.
+- **Multimodal AI Health Chat ([AiAssistantPanel.jsx](frontend/src/components/AiAssistantPanel.jsx), [main.py](backend/main.py))** — placed at the top of both the Landing Page hero and Dashboard Overview (and first in navigation), powered by Gemini (`gemini-3.5-flash-lite` primary with model fallback chain and built-in offline clinical guidance) supporting General, Symptoms, Counselor, and Nutrition modes plus file/image/PDF attachments up to 4 MB.
+- **Clinical Tools** — symptom urgency triage (`/api/symptom-triage`) with critical red-flag alerts and metabolic/cardio zone calculators (`/api/health-metrics`).
+- **Live Browser Telehealth & Medical Vault ([Modals.jsx](frontend/src/components/Modals.jsx))** — real `getUserMedia` camera/mic controls, screen sharing (`getDisplayMedia`), editable live visit notes saved into Medical Vault, plus uploaded file preview (`DocumentPreviewModal`) and original-file download.
+- **Strict Verification & DOB Gate ([App.jsx](frontend/src/App.jsx), [LandingPage.jsx](frontend/src/components/LandingPage.jsx))** — both Email/Password sign-up and Google Sign-In require Date of Birth (synced to profile and Supabase); Email/Password accounts verify via stateless HMAC-signed 6-digit OTP (`/api/auth/send-otp`, `/api/auth/verify-otp`) while Google Sign-In verifies via Firebase Email Link (`sendSignInLinkToEmail`); Guest Demo mode remains available for instant previews.
+- **14-Day Account Deletion Recovery & Stealth Admin Console ([AdminConsole.jsx](frontend/src/components/AdminConsole.jsx), [schema.sql](supabase/schema.sql))** — members can delete their account with a 14-day recoverable cooldown lock screen; expired records automatically purge PII; the Admin Console sits at a hidden route (`VITE_ADMIN_PATH`, zero UI links) and requires both an allowlisted Firebase email (`ADMIN_EMAILS`) and a rate-limited server passkey (`ADMIN_PASSKEY`).
 
 ---
 
-## 🛠️ Tech Stack
+## Project Structure
 
-| Layer | Tech |
-|---|---|
-| Frontend | React 19, Vite, Tailwind CSS v4, Framer Motion, react-three-fiber (Three.js), lucide-react |
-| Backend | FastAPI, Uvicorn, Python |
-| Auth | Firebase Authentication (email/password + Google) |
-| AI | Google Gemini API (direct REST calls, no SDK) |
-
----
-
-## 📁 Project Structure
-
-```
+```text
 HealthCatch-AI/
-├── backend/
-│   ├── main.py              # FastAPI app — /health and /chat (Gemini) endpoints
+├── backend/                     # Vercel Service: backend (FastAPI)
+│   ├── main.py                  # Chat, triage, metrics, stateless OTP, Supabase governance & Admin APIs
 │   ├── requirements.txt
-│   └── .env                 # GEMINI_API_KEY (you create this — see below)
-├── frontend/
+│   └── .env.example             # Complete backend secret env template
+├── frontend/                    # Vercel Service: frontend (Vite + React)
 │   ├── src/
-│   │   ├── App.jsx          # Entire app UI (landing page + dashboard)
-│   │   ├── firebase.js      # Firebase init, reads config from .env
-│   │   ├── main.jsx
-│   │   └── index.css
-│   ├── .env                 # VITE_API_URL + Firebase config (you create this)
-│   ├── .env.example         # Template showing what .env needs (safe to share)
-│   └── package.json
-├── SECURITY_NOTE.md         # Why the Firebase config isn't a "secret" the way an API key is
-└── WHATS_FIXED_NOW.md       # Running changelog of fixes across sessions
+│   │   ├── components/
+│   │   │   ├── AdminConsole.jsx     # Lazy-loaded stealth operations ledger & inspector
+│   │   │   ├── AiAssistantPanel.jsx # Shared top-positioned AI chat widget & full chat view
+│   │   │   ├── DashboardApp.jsx     # Workspace UI (15 sections + top AI bot + 14d deletion)
+│   │   │   ├── LandingPage.jsx      # Landing page with top AI bot, DOB/OTP/Google link gate
+│   │   │   ├── Modals.jsx           # Telehealth video room, Vault preview/upload, booking, SOS
+│   │   │   └── ui.jsx               # Design system components & 7-day SVG activity chart
+│   │   ├── utils/
+│   │   │   ├── api.js           # Backend API client (chat, OTP, Supabase account & admin calls)
+│   │   │   ├── storage.js       # Per-UID local persistence, profile hydration, CSV/file helpers
+│   │   │   └── toast.js
+│   │   ├── App.jsx              # Verification gate, 14d recovery lock screen, stealth admin route
+│   │   └── firebase.js          # Sanitized Firebase initialization
+│   ├── .env.example             # Complete frontend env template
+│   └── vite.config.js           # Proxies /api to http://127.0.0.1:8000 in local dev
+├── supabase/
+│   └── schema.sql               # Postgres schema & strict RLS for public.hc_accounts
+├── vercel.json                  # Vercel Services routing (/api/* -> backend, /* -> frontend)
+└── README.md
 ```
 
 ---
 
-## 🚀 Full Setup Instructions
+## Complete Environment Variables Reference
+
+Copy [backend/.env.example](backend/.env.example) to `backend/.env` and [frontend/.env.example](frontend/.env.example) to `frontend/.env` for local runs, or add them in [Vercel Dashboard → Project Settings → Environment Variables](https://vercel.com/dashboard).
+
+> **Vercel Visibility Rule:** Vercel blocks `VITE_*` variables from using `Visibility: Secret`. Add all `VITE_*` frontend variables with **`Visibility: Config`** and all backend keys with **`Visibility: Secret`**.
+
+### Direct Resource Links for Every Key
+
+- **Google Gemini (`GEMINI_API_KEY`)**: [Google AI Studio — API Keys](https://aistudio.google.com/apikey) (Gemini models reference: [ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models))
+- **Email OTP — Option A (`RESEND_API_KEY`, `RESEND_FROM`)**: [Resend API Keys](https://resend.com/api-keys) · [Resend Verified Domains](https://resend.com/domains)
+- **Email OTP — Option B (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`)**: [Google Account App Passwords](https://myaccount.google.com/apppasswords) (`smtp.gmail.com`, port `587`) or [Brevo SMTP Keys](https://app.brevo.com/settings/keys/smtp)
+- **Supabase (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)**: [Vercel Supabase Integration](https://vercel.com/integrations/supabase) · [Supabase Project API Settings](https://supabase.com/dashboard/project/_/settings/api) · [Supabase SQL Editor](https://supabase.com/dashboard/project/_/sql/new)
+- **Firebase Auth (`VITE_FIREBASE_*`, `FIREBASE_WEB_API_KEY`)**: [Firebase Console](https://console.firebase.google.com/) (Project Settings → General → Your Web App; Authentication → Sign-in method; Authentication → Settings → Authorized domains)
+- **Vercel Hosting & Services Docs**: [Vercel Dashboard](https://vercel.com/dashboard) · [Vercel Services Documentation](https://vercel.com/docs/services)
+- **Random Secret Generation (`OTP_SECRET`, `ADMIN_PASSKEY`, `ADMIN_SECRET`, `CRON_SECRET`)**: Generate locally so secrets never leave your machine:
+  ```bash
+  python3 -c "import secrets; print(secrets.token_hex(32))"
+  ```
+
+### Backend Variables (`Visibility: Secret`)
+
+| Variable | Required | Where to Get It |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Recommended | [Google AI Studio API Keys](https://aistudio.google.com/apikey) |
+| `GEMINI_MODEL` | Optional | Model ID override (default: `gemini-3.5-flash-lite`) — [Gemini Models](https://ai.google.dev/gemini-api/docs/models) |
+| `RESEND_API_KEY` | Yes (or SMTP) | [Resend API Keys](https://resend.com/api-keys) — sends 6-digit OTP emails |
+| `RESEND_FROM` | Optional | [Resend Domains](https://resend.com/domains) (default: `HealthCatch AI <onboarding@resend.dev>`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Alternative | [Google App Passwords](https://myaccount.google.com/apppasswords) or [Brevo SMTP](https://app.brevo.com/settings/keys/smtp) |
+| `OTP_SECRET` | Optional | Local `secrets.token_hex(32)` — signs 10-minute stateless OTP tokens |
+| `SUPABASE_URL` | Required for Admin/14d | [Supabase API Settings](https://supabase.com/dashboard/project/_/settings/api) or [Vercel Supabase Integration](https://vercel.com/integrations/supabase) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Required for Admin/14d | [Supabase API Settings (`service_role`)](https://supabase.com/dashboard/project/_/settings/api) |
+| `FIREBASE_WEB_API_KEY` | Recommended | [Firebase Console → Project Settings → Web API Key](https://console.firebase.google.com/) |
+| `ADMIN_EMAILS` | Required for Admin | Comma-separated admin email addresses allowed to unlock Admin Console |
+| `ADMIN_PASSKEY` | Required for Admin | Local random passphrase checked alongside `ADMIN_EMAILS` |
+| `ADMIN_SECRET` | Optional | Local `secrets.token_hex(32)` — signs 30-minute `X-Admin-Session` tokens |
+| `CRON_SECRET` | Optional | Local `secrets.token_hex(32)` — protects `GET /api/cron/purge-deleted-accounts` |
+| `ALLOWED_ORIGINS` | Optional | Comma-separated origins for CORS when hosting frontend/backend separately |
+
+### Frontend Variables (`Visibility: Config`)
+
+| Variable | Required | Where to Get It |
+| --- | --- | --- |
+| `VITE_API_URL` | Leave empty | Leave unset on Vercel & Vite proxy so requests use same-origin `/api/*` |
+| `VITE_FIREBASE_API_KEY` | Required for Auth | [Firebase Console → Project Settings → Your apps](https://console.firebase.google.com/) |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Required for Auth | Same Firebase Web SDK config (bare domain e.g. `your-app.firebaseapp.com`, no `https://`) |
+| `VITE_FIREBASE_PROJECT_ID` | Required for Auth | Same Firebase Web SDK config |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Optional | Same Firebase Web SDK config |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Optional | Same Firebase Web SDK config |
+| `VITE_FIREBASE_APP_ID` | Required for Auth | Same Firebase Web SDK config |
+| `VITE_FIREBASE_MEASUREMENT_ID` | Optional | Same Firebase Web SDK config |
+| `VITE_ADMIN_PATH` | Recommended | Choose your own hidden route path (e.g. `/__ops-7391`, default `/__hc-ops-vault`) |
+
+---
+
+## Cloud Setup Step-by-Step
+
+### Step 1: Supabase Database Setup
+1. In **Vercel Integrations**, connect **Supabase** to your project (or grab `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY` from **Supabase Dashboard → Project Settings → API**).
+2. Open **Supabase Dashboard → SQL Editor → New query**.
+3. Copy everything from [supabase/schema.sql](supabase/schema.sql) and click **Run**.
+4. Verify `public.hc_accounts` appears under **Table Editor** with RLS enabled (no public policies).
+
+### Step 2: Firebase Authentication Setup (Fixes `auth/unauthorized-domain`)
+1. In **Firebase Console → Build → Authentication → Sign-in method**:
+   - Enable **Email/Password** **and** enable the **Email link (passwordless sign-in)** toggle inside Email/Password.
+   - Enable **Google** provider and choose a project support email.
+2. Go to **Authentication → Settings → Authorized domains**:
+   - Add your exact production hostname (e.g. `healthcatch-ai.vercel.app`) and any custom domain.
+   - Keep `localhost` (add `127.0.0.1` if testing via IP).
+   - **Note on `auth/unauthorized-domain`:** Firebase rejects Google popups and email links on ephemeral Vercel preview hostnames (`*-git-*.vercel.app`) unless that exact preview domain is added. Always test auth on your authorized production domain.
+3. Make sure none of your Vercel `VITE_FIREBASE_*` values contain extra quotes or trailing spaces (`VITE_FIREBASE_AUTH_DOMAIN` should be a bare hostname like `my-app.firebaseapp.com`).
+
+### Step 3: Deploy on Vercel (Multi-Service Project)
+1. Push this repository to GitHub/GitLab/Bitbucket and import it into Vercel (**Root Directory** = `.`).
+2. Add all Backend (`Secret`) and Frontend (`Config`) variables listed above in **Project Settings → Environment Variables**.
+3. Deploy and test:
+   - Open `https://<your-app>.vercel.app/` (Vite frontend).
+   - Open `https://<your-app>.vercel.app/api/health` and verify `"status": "healthy"`, `"api_key_configured": true`, `"otp_email_configured": true`, `"supabase_configured": true`, and `"admin_configured": true`.
+
+---
+
+## Local Installation & Running Guide
 
 ### Prerequisites
-- **Node.js** 18+ and npm
-- **Python** 3.9+ and pip
-- A **Firebase project** (free) — [console.firebase.google.com](https://console.firebase.google.com)
-- A **Gemini API key** (free) — [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+- **Node.js 20+** and `npm` (on Linux/macOS with Homebrew: `brew install node`)
+- **Python 3.11+** with `venv`
+- Optional: **Vercel CLI** (`npm i -g vercel`) to test production routing locally
 
-### 1. Backend setup
+### Method A: Separate Local Terminals (Recommended for Dev)
 
+1. **Install & start Backend (Terminal 1):**
+   ```bash
+   cd backend
+   python3 -m venv venv
+   source venv/bin/activate      # Windows PowerShell: venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   cp -n .env.example .env       # Edit backend/.env with your keys (optional for Guest Demo)
+   uvicorn main:app --reload --port 8000
+   ```
+
+2. **Install & start Frontend (Terminal 2):**
+   ```bash
+   cd frontend
+   npm install
+   cp -n .env.example .env       # Edit frontend/.env with VITE_FIREBASE_* & VITE_ADMIN_PATH
+   npm run dev
+   ```
+
+3. **Open the App:**
+   - Public app & Guest Demo: `http://localhost:5173`
+   - Backend health check (via Vite proxy): `http://localhost:5173/api/health`
+   - Vite automatically proxies all `/api/*` requests to `http://127.0.0.1:8000`.
+
+### Method B: Full Multi-Service Emulation with Vercel CLI
 ```bash
-cd backend
-
-# create and activate a virtual environment
-python -m venv venv
-# Windows:
-venv\Scripts\activate
-# macOS/Linux:
-source venv/bin/activate
-
-# install dependencies
-pip install -r requirements.txt
+vercel link
+vercel env pull
+vercel dev
 ```
 
-Create `backend/.env` (or edit the one already there) with:
-```
-GEMINI_API_KEY=your_real_gemini_key_here
-```
-Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-
-Start the backend:
+### Build & Lint Check
 ```bash
-uvicorn main:app --reload
+cd frontend && npm run lint && npm run build
 ```
-It should start on `http://127.0.0.1:8000`. Confirm it's working by visiting
-`http://127.0.0.1:8000/health` in a browser — you should see
-`{"status":"ok","api_key_loaded":true}`. If `api_key_loaded` is `false`,
-your `.env` isn't being read (check it's saved in the `backend/` folder,
-not the project root).
-
-### 2. Firebase setup
-
-1. Go to [Firebase Console](https://console.firebase.google.com) → create a
-   project (or use an existing one).
-2. In the project, go to **Build → Authentication → Get started**, and
-   enable the **Email/Password** and **Google** sign-in providers.
-3. Go to **Project settings → General → Your apps**, add a **Web app** if
-   you haven't already, and copy the config values shown there
-   (`apiKey`, `authDomain`, `projectId`, etc.).
-4. Under **Authentication → Settings → Authorized domains**, make sure
-   `localhost` is listed (it is by default) — add your real domain here too
-   once you deploy.
-
-### 3. Frontend setup
-
-```bash
-cd frontend
-npm install
-```
-
-Create `frontend/.env` (copy `frontend/.env.example` as a starting point)
-and fill in:
-
-```
-VITE_API_URL=http://127.0.0.1:8000
-
-VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=
-VITE_FIREBASE_PROJECT_ID=
-VITE_FIREBASE_STORAGE_BUCKET=
-VITE_FIREBASE_MESSAGING_SENDER_ID=
-VITE_FIREBASE_APP_ID=
-VITE_FIREBASE_MEASUREMENT_ID=
-```
-Fill the Firebase values in with what you copied from the Firebase Console
-in step 2. Leave `VITE_API_URL` as-is for local development — only change
-it if you deploy the backend somewhere public (see Deployment below).
-
-Start the frontend:
-```bash
-npm run dev
-```
-It should start on `http://localhost:5173`. **Both the backend and frontend
-need to be running at the same time** — use two terminal windows/tabs.
-
-### 4. Open the app
-Visit `http://localhost:5173`. Sign up or sign in with Google, and you
-should land on the dashboard.
 
 ---
 
-## 🔑 Environment Variables Reference
+## How to Access & Use the Stealth Admin Console
 
-### `backend/.env`
-| Variable | Required | Description |
-|---|---|---|
-| `GEMINI_API_KEY` | Yes | Your Gemini API key from Google AI Studio |
+The Admin Console has **zero links** in the public UI. It is only reachable by navigating directly to your configured hidden route.
 
-### `frontend/.env`
-| Variable | Required | Description |
-|---|---|---|
-| `VITE_API_URL` | Yes | Where the backend is running. `http://127.0.0.1:8000` for local dev |
-| `VITE_FIREBASE_API_KEY` | Yes | From Firebase Console → Project settings |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Yes | Same |
-| `VITE_FIREBASE_PROJECT_ID` | Yes | Same |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Yes | Same |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Yes | Same |
-| `VITE_FIREBASE_APP_ID` | Yes | Same |
-| `VITE_FIREBASE_MEASUREMENT_ID` | No | Only needed if you use Firebase Analytics |
+### 1. Required Configuration
+Before unlocking the Admin Console, make sure the following are set in `backend/.env` (or Vercel Environment Variables) and `frontend/.env`:
 
-**Important:** Vite only reads `.env` files when the dev server *starts* —
-if you edit `.env` while `npm run dev` is already running, stop it
-(`Ctrl+C`) and restart it. Editing `.env` does not hot-reload.
+- **Supabase (`backend/.env`):**
+  - Run [supabase/schema.sql](supabase/schema.sql) once in **Supabase Dashboard → SQL Editor**.
+  - Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+- **Firebase Auth (`frontend/.env` + `backend/.env`):**
+  - Set `VITE_FIREBASE_*` in `frontend/.env` and `FIREBASE_WEB_API_KEY` in `backend/.env` (locally, `backend/main.py` also falls back to `VITE_FIREBASE_API_KEY` from `frontend/.env`).
+  - Make sure `localhost` / your production domain is added under **Firebase Console → Authentication → Settings → Authorized domains**.
+- **Admin Allowlist & Passkey (`backend/.env`):**
+  - `ADMIN_EMAILS=you@gmail.com` (comma-separated list of authorized Firebase account emails).
+  - `ADMIN_PASSKEY=<strong-random-passphrase>` (generate one locally with `python3 -c "import secrets; print(secrets.token_hex(24))"`).
+- **Hidden Route Path (`frontend/.env`, optional):**
+  - `VITE_ADMIN_PATH=/__hc-ops-vault` (default is `/__hc-ops-vault`; change to a custom secret path in production).
 
----
+### 2. Opening & Unlocking the Admin Panel
+1. **Navigate directly to the hidden URL:**
+   - **Local Dev:** `http://localhost:5173/__hc-ops-vault` (or `http://localhost:5173/#/__hc-ops-vault`)
+   - **Production:** `https://<your-domain>/<your-VITE_ADMIN_PATH>`
+2. **Step 1 — Identity Check:** Sign in with Email/Password or Google using an email included in `ADMIN_EMAILS`.
+3. **Step 2 — Server Passkey:** Enter your `ADMIN_PASSKEY` and click **Unlock account ledger**.
+   - Sessions auto-lock after **30 minutes** (live countdown shown in the header).
+   - Brute-force protection locks out an IP for **15 minutes** (`HTTP 429`) after **5 failed unlock attempts**.
 
-## 🩺 Troubleshooting
-
-**Chat says "Sorry, network issue" / "Couldn't reach the AI server"**
-The frontend can't reach the backend at all. Checklist:
-- Is `uvicorn main:app --reload` actually running in a terminal?
-- Open the browser console (F12) — the error message now includes the
-  exact URL it tried to reach. If that URL looks wrong (e.g. it matches
-  your frontend's own address instead of `127.0.0.1:8000`), your
-  `frontend/.env`'s `VITE_API_URL` is misconfigured — fix it and **restart**
-  `npm run dev`.
-- Visit `http://127.0.0.1:8000/health` directly in a browser to confirm the
-  backend itself is up.
-
-**Chat says "Sorry, the AI service is temporarily busy"**
-The backend reached Gemini but got an error back. Check the backend's
-terminal — it prints exactly which model failed and why. Common causes:
-an invalid/missing `GEMINI_API_KEY`, or (rarely) all three fallback models
-being briefly unavailable. Google periodically retires older Gemini models;
-if this keeps happening, check [ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models)
-for current model names and update the `MODELS_TO_TRY` list near the top of
-`backend/main.py`.
-
-**Google sign-in doesn't complete**
-Check Firebase Console → Authentication → Settings → Authorized domains
-includes `localhost` (for dev) or your real domain (in production).
-
-**Site looks broken / unstyled after pulling new code or installing a package**
-Vite's dependency cache can go stale. Stop the dev server and run:
-```bash
-rm -rf node_modules/.vite
-npm run dev
-```
-
-**"Only worked on the first run"**
-This is almost always the `.env`-requires-restart issue above, not an
-actual bug — Vite's shorter startup output on the 2nd+ run (no dependency
-pre-bundling messages) is normal and expected, not a sign of failure.
-
----
-
-## 🔒 Security Notes
-
-See `SECURITY_NOTE.md` for a full explanation, but in short:
-- **`GEMINI_API_KEY`** is a real secret — never commit it, never put it in
-  frontend code. It's already gitignored in `backend/.env`.
-- **Firebase's `VITE_FIREBASE_*` config** is *not* a secret in the same way
-  — it's designed to be visible in the browser. It's still kept in `.env`
-  (gitignored) as good practice, but the actual protection is Firebase's
-  Authorized Domains list and API key restrictions in Google Cloud Console,
-  not hiding these values.
-
----
-
-## 🌍 Deployment
-
-If you deploy the backend somewhere public (Render, Railway, Fly.io, a VPS,
-etc.), update `frontend/.env`'s `VITE_API_URL` to that backend's real
-public URL before building the frontend — `127.0.0.1` only ever means
-"this computer," so it will not work for real visitors once deployed.
-
----
-
-Created for a better tomorrow.
+### 3. Admin Capabilities & 14-Day Account Deletion
+- **Account Ledger & Inspector:** Search by name, email, phone, or UID; filter by status (`All`, `Active`, `14d cooldown`, `Suspended`, `Purged`); sort by recent activity, soonest purge, or name; inspect DOB, age, gender, phone, auth provider, verification state, and purge date.
+- **Moderation & Lifecycle Actions:** Mark accounts verified, suspend or restore access, trigger a 14-day deletion cooldown, sweep expired cooldowns (`Sweep expired (14d+)`), or permanently purge PII (`Purge account data`).
+- **CSV Export & Audit Log:** Export filtered account rows to CSV and review actions taken during the active admin session.
+- **Member Self-Service Deletion Recovery:** Any signed-in member requesting deletion from **Settings → Account deletion** (confirming `DELETE`) enters a 14-day lock screen showing days remaining and a **Recover my account** button. After 14 days, the record is automatically scrubbed and marked `purged`.

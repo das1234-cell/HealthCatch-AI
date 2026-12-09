@@ -1,1 +1,198 @@
 @import "tailwindcss";
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light Ramp — Warm Mineral Paper */
+  --bg-deep: #e6e8e1;
+  --bg-page: #f0f1eb;
+  --bg-card: #fbfcfa;
+  --bg-raised: #e7e9e2;
+  --border-hairline: rgba(22, 27, 25, 0.09);
+  --border-strong: rgba(22, 27, 25, 0.16);
+  --text-primary: #161b19;
+  --text-secondary: #4d5752;
+  --text-muted: #69736e;
+  --accent: #0f766e;
+  --accent-hover: #0d625b;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(15, 118, 110, 0.1);
+  --positive: #15803d;
+  --positive-soft: rgba(21, 128, 61, 0.1);
+  --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.1);
+  --negative: #dc2626;
+  --negative-soft: rgba(220, 38, 38, 0.1);
+  --shadow-sm: 0 1px 2px rgba(22, 27, 25, 0.05);
+  --shadow-float: 0 10px 28px rgba(22, 27, 25, 0.08);
+  --input-bg: #ffffff;
+}
+
+[data-theme="dark"] {
+  /* Dark Ramp — Clinical Slate */
+  --bg-deep: #111413;
+  --bg-page: #151817;
+  --bg-card: #1b1f1e;
+  --bg-raised: #242928;
+  --border-hairline: rgba(238, 241, 239, 0.08);
+  --border-strong: rgba(238, 241, 239, 0.16);
+  --text-primary: #eef1ef;
+  --text-secondary: #a0a8a4;
+  --text-muted: #76807c;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-fg: #0b1614;
+  --accent-soft: rgba(45, 212, 191, 0.12);
+  --positive: #4cc38a;
+  --positive-soft: rgba(76, 195, 138, 0.12);
+  --warning: #eab308;
+  --warning-soft: rgba(234, 179, 8, 0.12);
+  --negative: #e5484d;
+  --negative-soft: rgba(229, 72, 77, 0.12);
+  --shadow-sm: none;
+  --shadow-float: 0 16px 36px rgba(0, 0, 0, 0.42);
+  --input-bg: #111413;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+.hc-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+@keyframes hc-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.hc-spin {
+  animation: hc-spin 0.9s linear infinite;
+}
+
+/* Responsive layouts */
+.hc-hero-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.hc-hero-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.15fr);
+  gap: 32px;
+  align-items: center;
+}
+
+.hc-hero-split > * {
+  min-width: 0;
+}
+
+.hc-two-col-asymmetric {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.hc-two-col-equal {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.hc-dm-grid {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 520px;
+}
+
+.hc-telehealth-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) 340px;
+  gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .hc-hero-split,
+  .hc-two-col-asymmetric,
+  .hc-two-col-equal,
+  .hc-telehealth-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .hc-dm-grid {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+  .hc-hide-mobile {
+    display: none !important;
+  }
+}
+
+@media print {
+  header, aside, nav, button, .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #161b19 !important;
+  }
+}
