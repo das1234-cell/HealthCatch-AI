@@ -352,7 +352,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
 
   const handleExportCsv = () => {
     const headers = [
-      'uid', 'email', 'full_name', 'phone', 'dob', 'age', 'gender',
+      'uid', 'email', 'full_name', 'phone', 'dob', 'age', 'gender', 'blood_group',
       'auth_provider', 'verified', 'verified_method', 'status',
       'scheduled_purge_at', 'days_remaining', 'deletion_reason', 'last_seen_at',
     ];
@@ -1042,6 +1042,10 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
                     <div>
                       <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 11 }}>DOB / Age / Gender</span>
                       <span className="mono">{selectedAccount.dob || '—'} · {selectedAccount.age || '—'} · {selectedAccount.gender || '—'}</span>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 11 }}>Blood group</span>
+                      <span className="mono">{selectedAccount.blood_group || '—'}</span>
                     </div>
                     <div>
                       <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: 11 }}>Provider</span>

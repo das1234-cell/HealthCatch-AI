@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import re
 import secrets
 import smtplib
 from datetime import datetime, timezone, timedelta
@@ -580,6 +581,585 @@ async def chat_with_agent(
         }
 
 
+# ── AI Fake-Email & Disposable Domain Guard ─────────────────────────────
+_EMAIL_SYNTAX_RE = re.compile(
+    r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$"
+)
+_EMAIL_CACHE_TTL_SECONDS = 3600
+_DOMAIN_DNS_CACHE: dict[str, tuple[float, dict]] = {}
+_AI_EMAIL_CACHE: dict[str, tuple[float, dict]] = {}
+
+TRUSTED_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+    "yahoo.com", "yahoo.co.in", "yahoo.co.uk", "ymail.com", "icloud.com", "me.com", "mac.com",
+    "proton.me", "protonmail.com", "pm.me", "tuta.com", "tuta.io", "tutanota.com",
+    "zoho.com", "zohomail.in", "aol.com", "gmx.com", "gmx.net", "fastmail.com", "hey.com",
+    "rediffmail.com",
+}
+
+RESERVED_FAKE_TLDS = {
+    "local", "localhost", "internal", "test", "invalid", "example", "onion",
+    "lan", "home", "corp", "arpa",
+}
+
+RESERVED_FAKE_DOMAINS = {
+    "example.com", "example.org", "example.net", "test.com", "test.org", "test.net",
+    "fake.com", "fakemail.com", "asdf.com", "none.com", "null.com", "invalid.com",
+    "localhost.com", "domain.com", "email.com",
+}
+
+TYPO_DOMAIN_SUGGESTIONS = {
+    "gmial.com": "gmail.com",
+    "gmal.com": "gmail.com",
+    "gmai.com": "gmail.com",
+    "gmaill.com": "gmail.com",
+    "gamil.com": "gmail.com",
+    "gimail.com": "gmail.com",
+    "gnail.com": "gmail.com",
+    "gmaul.com": "gmail.com",
+    "gmail.co": "gmail.com",
+    "gmail.con": "gmail.com",
+    "gmail.cm": "gmail.com",
+    "gmail.om": "gmail.com",
+    "gmail.cpm": "gmail.com",
+    "gmail.xom": "gmail.com",
+    "gmail.cim": "gmail.com",
+    "googlemail.con": "gmail.com",
+    "outlok.com": "outlook.com",
+    "outloo.com": "outlook.com",
+    "outllok.com": "outlook.com",
+    "outlook.con": "outlook.com",
+    "outlook.co": "outlook.com",
+    "outlook.cm": "outlook.com",
+    "hotmal.com": "hotmail.com",
+    "hotmai.com": "hotmail.com",
+    "hotmial.com": "hotmail.com",
+    "hotmaill.com": "hotmail.com",
+    "hotmail.con": "hotmail.com",
+    "hotmail.co": "hotmail.com",
+    "hotmail.cm": "hotmail.com",
+    "yaho.com": "yahoo.com",
+    "yahooo.com": "yahoo.com",
+    "yhoo.com": "yahoo.com",
+    "yaoo.com": "yahoo.com",
+    "yhaoo.com": "yahoo.com",
+    "yahoo.con": "yahoo.com",
+    "yahoo.co": "yahoo.com",
+    "yahoo.cm": "yahoo.com",
+    "icoud.com": "icloud.com",
+    "iclod.com": "icloud.com",
+    "icloud.con": "icloud.com",
+    "icloud.co": "icloud.com",
+    "protonmial.com": "proton.me",
+    "protonmal.com": "proton.me",
+    "protonmail.con": "protonmail.com",
+    "proton.con": "proton.me",
+}
+
+DISPOSABLE_EMAIL_DOMAINS = {
+    "10minutemail.com", "10minutemail.net", "10minutemail.org", "10minutemail.co.uk",
+    "10minmail.com", "tenminute-mail.com", "20minutemail.com", "anonbox.net",
+    "armyspy.com", "bouncr.com", "burnermail.io", "byom.de", "cmail.org",
+    "cool.fr.nf", "courriel.fr.nf", "crazymailing.com", "cuvox.de", "dayrep.com",
+    "deadaddress.com", "discard.email", "discardmail.com", "discardmail.de",
+    "dispostable.com", "dropmail.me", "einrot.com", "emailfake.com",
+    "emailondeck.com", "emailtemporar.ro", "etempmail.com", "fakeinbox.com",
+    "fakemailgenerator.com", "filzmail.com", "fleckens.hu", "generator.email",
+    "getnada.com", "gishpuppy.com", "grr.la", "guerrillamail.biz",
+    "guerrillamail.com", "guerrillamail.de", "guerrillamail.info", "guerrillamail.net",
+    "guerrillamail.org", "guerrillamailblock.com", "gustr.com", "haltospam.com",
+    "harakirimail.com", "ihateyoualot.info", "inboxbear.com", "inboxkitten.com",
+    "incognitomail.com", "incognitomail.org", "instant-mail.de", "jetable.fr.nf",
+    "jetable.org", "jourrapide.com", "kasmail.com", "klzlk.com", "koszmail.pl",
+    "kurzepost.de", "lackmail.net", "lifebyfood.com", "linshi-email.com",
+    "lookugly.com", "lortemail.dk", "mail.gw", "mail.tm", "mail7.io",
+    "mailbidon.com", "mailblocks.com", "mailcatch.com", "maildrop.cc", "maildx.com",
+    "maileater.com", "mailexpire.com", "mailforspam.com", "mailfreeonline.com",
+    "mailin8r.com", "mailinator.com", "mailinator.net", "mailinator2.com",
+    "mailinator2.net", "mailme.lv", "mailmetrash.com", "mailmoat.com",
+    "mailnesia.com", "mailnull.com", "mailpoof.com", "mailsac.com", "mailshell.com",
+    "mailsiphon.com", "mailzilla.com", "mbx.cc", "meltmail.com",
+    "messagebeamer.de", "mintemail.com", "moakt.cc", "moakt.com", "mohmal.com",
+    "mohmal.im", "mohmal.in", "moncourrier.fr.nf", "monemail.fr.nf",
+    "monmail.fr.nf", "mt2009.com", "mt2014.com", "mvrht.net", "my10minutemail.com",
+    "mypartyclip.de", "mytemp.email", "mytrashmail.com", "nada.email", "nada.ltd",
+    "nervmich.net", "nervtmich.net", "netmails.net", "neverbox.com", "no-spam.ws",
+    "nobulk.com", "noclickemail.com", "nogmailspam.info", "nomail.xl.cx",
+    "nomail2me.com", "nospam.ze.tc", "nospam4.us", "nospamfor.us",
+    "nowmymail.com", "nurfuerspam.de", "objectmail.com", "oneoffemail.com",
+    "onewaymail.com", "otherinbox.com", "owlpic.com", "owlymail.com", "pjjkp.com",
+    "plexolan.de", "pokemail.net", "pookmail.com", "privacy.net", "proxymail.eu",
+    "put2.net", "quickinbox.com", "rcpt.at", "recode.me", "regbypass.com",
+    "rhyta.com", "rmqkr.net", "rppkn.com", "rtrtr.com", "s0ny.net",
+    "safetymail.info", "safetypost.de", "sandelf.de", "saynotospams.com",
+    "selfdestructingmail.com", "sendspamhere.com", "sharklasers.com",
+    "shiftmail.com", "shortmail.net", "skeefmail.com", "slaskpost.se",
+    "slopsbox.com", "smellfear.com", "snakemail.com", "snapmail.cc",
+    "sneakemail.com", "sofimail.com", "sogetthis.com", "soodonims.com", "spam.la",
+    "spam.su", "spam4.me", "spamavert.com", "spambox.us", "spambog.com",
+    "spambog.de", "spambog.ru", "spamcannon.com", "spamcannon.net", "spamcon.org",
+    "spamcorptastic.com", "spamcowboy.com", "spamcowboy.net", "spamcowboy.org",
+    "spamday.com", "spamex.com", "spamfighter.cf", "spamfighter.ga",
+    "spamfighter.gq", "spamfighter.ml", "spamfighter.tk", "spamfree24.org",
+    "spamgourmet.com", "spamhole.com", "spamify.com", "spaminator.de",
+    "spamkill.info", "spaml.com", "spaml.de", "spammotel.com", "spamobox.com",
+    "spamspot.com", "spamthis.co.uk", "spamtrail.com", "speed.1s.fr",
+    "supergreatmail.com", "supermailer.jp", "superrito.com", "suremail.info",
+    "teewars.org", "teleworm.com", "teleworm.us", "temp-mail.de", "temp-mail.io",
+    "temp-mail.org", "temp-mail.ru", "tempail.com", "tempalias.com",
+    "tempe-mail.com", "tempemail.biz", "tempemail.co.za", "tempemail.com",
+    "tempemail.net", "tempinbox.co.uk", "tempinbox.com", "tempm.com",
+    "tempmail.com", "tempmail.de", "tempmail.net", "tempmail.org",
+    "tempmail.plus", "tempmail2.com", "tempmailaddress.com", "tempmailo.com",
+    "tempomail.com", "tempomail.fr", "temporaryemail.net",
+    "temporaryforwarding.com", "temporaryinbox.com", "thankyou2010.com",
+    "thisisnotmyrealemail.com", "throwaway.email", "throwawaymail.com",
+    "tilien.com", "tmail.com", "tmail.ws", "tmailor.com", "tmpmail.net",
+    "tmpmail.org", "tradermail.info", "trash-mail.com", "trash2009.com",
+    "trashemail.de", "trashmail.com", "trashmail.de", "trashmail.me",
+    "trashmail.net", "trashmail.org", "trashmailer.com", "trashymail.com",
+    "trbvm.com", "tyldd.com", "uggsrock.com", "upliftnow.com", "uplipht.com",
+    "venompen.com", "veryrealemail.com", "viditag.com", "viewcastmedia.com",
+    "viewcastmedia.net", "webm4il.info", "wegwerfemail.de", "wegwerfmail.de",
+    "wh4f.org", "whyspam.me", "willselfdestruct.com", "winemaven.info",
+    "wronghead.com", "wuzupmail.net", "xagloo.com", "xemaps.com", "xents.com",
+    "xmaily.com", "xoxy.net", "yep.it", "yogamaven.com", "yopmail.com",
+    "yopmail.fr", "yopmail.net", "yuurok.com", "zehnminutenmail.de",
+    "zetmail.com", "zippymail.info", "zoemail.org",
+}
+
+_DISPOSABLE_DOMAIN_KEYWORDS = (
+    "tempmail", "temp-mail", "10minmail", "10minutemail", "tenminutemail",
+    "throwaway", "fakemail", "fake-mail", "trashmail", "trash-mail",
+    "burnermail", "disposable", "guerrillamail", "mailinator", "yopmail",
+    "maildrop", "sharklasers", "mohmal", "getnada", "tempinbox",
+)
+
+_BOGUS_LOCAL_TOKENS = (
+    "fakemail", "fakeuser", "tempemail", "tempuser", "throwaway", "burnermail", "spammail",
+)
+
+
+def _match_domain_set(domain: str, candidates: set[str]) -> Optional[str]:
+    if domain in candidates:
+        return domain
+    for item in candidates:
+        if domain.endswith(f".{item}"):
+            return item
+    return None
+
+
+def _analyze_local_part(local: str) -> tuple[bool, bool]:
+    """Returns (hard_block_system_role, ai_review_suspicious)."""
+    base_local = local.split("+", 1)[0]
+    if base_local in {"noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster"}:
+        return True, True
+    if any(tok in base_local for tok in _BOGUS_LOCAL_TOKENS):
+        return False, True
+    if re.match(r"^(fake|temp|spam|trash|dummy|burner)\d*$", base_local):
+        return False, True
+    if re.search(r"[bcdfghjklmnpqrstvwxyz]{7,}", base_local) or re.search(r"(.)\1{4,}", base_local):
+        return False, True
+    return False, False
+
+
+def _fast_email_screen(email_raw: str) -> tuple[Optional[dict], str, str, bool]:
+    """Deterministic syntax, reserved, typo, and disposable check (no network)."""
+    email_norm = (email_raw or "").strip().lower()
+    if (
+        not email_norm
+        or len(email_norm) > 254
+        or not _EMAIL_SYNTAX_RE.match(email_norm)
+        or ".." in email_norm
+    ):
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "Enter a valid email address (for example, name@gmail.com).",
+                "source": "syntax-guard",
+                "suggested_email": None,
+            },
+            email_norm,
+            "",
+            False,
+        )
+
+    local, domain = email_norm.split("@", 1)
+    if local.startswith(".") or local.endswith(".") or len(domain) > 253:
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "Enter a valid email address without leading or trailing dots.",
+                "source": "syntax-guard",
+                "suggested_email": None,
+            },
+            email_norm,
+            domain,
+            False,
+        )
+
+    labels = domain.split(".")
+    tld = labels[-1]
+    if len(tld) < 2 or not tld.isalpha() or any(len(lbl) == 0 or lbl.startswith("-") or lbl.endswith("-") for lbl in labels):
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "The email domain is not validly formatted.",
+                "source": "syntax-guard",
+                "suggested_email": None,
+            },
+            email_norm,
+            domain,
+            False,
+        )
+
+    if tld in RESERVED_FAKE_TLDS or domain in RESERVED_FAKE_DOMAINS:
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "Placeholder or local test email domains cannot be used. Enter your real email address.",
+                "source": "syntax-guard",
+                "suggested_email": None,
+            },
+            email_norm,
+            domain,
+            False,
+        )
+
+    hard_block_local, local_suspicious = _analyze_local_part(local)
+    if hard_block_local:
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "System or no-reply placeholder addresses are not allowed.",
+                "source": "syntax-guard",
+                "suggested_email": None,
+            },
+            email_norm,
+            domain,
+            True,
+        )
+
+    if domain in TYPO_DOMAIN_SUGGESTIONS:
+        fixed_domain = TYPO_DOMAIN_SUGGESTIONS[domain]
+        suggested = f"{local}@{fixed_domain}"
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": f"Did you mean {suggested}? Please correct the email domain typo.",
+                "source": "typo-guard",
+                "suggested_email": suggested,
+            },
+            email_norm,
+            domain,
+            local_suspicious,
+        )
+
+    if _match_domain_set(domain, DISPOSABLE_EMAIL_DOMAINS) or any(
+        kw in domain for kw in _DISPOSABLE_DOMAIN_KEYWORDS
+    ):
+        return (
+            {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "Temporary or disposable email addresses are blocked. Please use a permanent personal, work, or school email.",
+                "source": "disposable-blocklist",
+                "suggested_email": None,
+            },
+            email_norm,
+            domain,
+            local_suspicious,
+        )
+
+    return None, email_norm, domain, local_suspicious
+
+
+def _query_doh_record(domain: str, rtype: str) -> Optional[dict]:
+    endpoints = (
+        ("https://cloudflare-dns.com/dns-query", {"name": domain, "type": rtype}),
+        ("https://dns.google/resolve", {"name": domain, "type": rtype}),
+    )
+    for url, params in endpoints:
+        try:
+            resp = requests.get(
+                url,
+                params=params,
+                headers={"Accept": "application/dns-json"},
+                timeout=2.5,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict) and "Status" in data:
+                    return data
+        except Exception:
+            continue
+    return None
+
+
+def _lookup_domain_dns_sync(domain: str) -> dict:
+    now = time.time()
+    cached = _DOMAIN_DNS_CACHE.get(domain)
+    if cached and (now - cached[0]) < _EMAIL_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    if len(_DOMAIN_DNS_CACHE) > 512:
+        _DOMAIN_DNS_CACHE.clear()
+
+    result = {
+        "exists": None,
+        "has_mx": None,
+        "has_a": None,
+        "null_mx": False,
+        "mx_hosts": [],
+        "disposable_mx": False,
+    }
+
+    mx_data = _query_doh_record(domain, "MX")
+    if mx_data is not None:
+        dns_status = mx_data.get("Status")
+        if dns_status == 3:
+            result["exists"] = False
+            result["has_mx"] = False
+            _DOMAIN_DNS_CACHE[domain] = (now, result)
+            return result
+
+        if dns_status == 0:
+            result["exists"] = True
+            answers = mx_data.get("Answer") or []
+            mx_hosts = []
+            for ans in answers:
+                if ans.get("type") != 15:
+                    continue
+                raw_mx = str(ans.get("data") or "").strip()
+                parts = raw_mx.split()
+                host = parts[-1].rstrip(".").lower() if parts else ""
+                if raw_mx in {"0 .", "0"} or host in {"", "."}:
+                    result["null_mx"] = True
+                elif host:
+                    mx_hosts.append(host)
+                    if _match_domain_set(host, DISPOSABLE_EMAIL_DOMAINS) or any(
+                        kw in host for kw in _DISPOSABLE_DOMAIN_KEYWORDS
+                    ):
+                        result["disposable_mx"] = True
+
+            result["mx_hosts"] = mx_hosts[:5]
+            result["has_mx"] = bool(mx_hosts)
+
+            if not result["has_mx"] and not result["null_mx"]:
+                a_data = _query_doh_record(domain, "A")
+                if a_data is not None and a_data.get("Status") == 3:
+                    result["exists"] = False
+                    result["has_a"] = False
+                elif a_data is not None and a_data.get("Status") == 0:
+                    a_answers = [ans for ans in (a_data.get("Answer") or []) if ans.get("type") in (1, 5)]
+                    result["has_a"] = bool(a_answers)
+
+    _DOMAIN_DNS_CACHE[domain] = (now, result)
+    return result
+
+
+def _parse_ai_json(raw_text: str) -> Optional[dict]:
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _assess_email_with_gemini_sync(
+    email_norm: str,
+    domain: str,
+    full_name: str,
+    dns_info: dict,
+    local_suspicious: bool,
+) -> Optional[dict]:
+    if not GEMINI_API_KEY:
+        return None
+
+    local_part = email_norm.split("@", 1)[0]
+    cache_key = f"{domain}:{local_part if local_suspicious else '*'}"
+    now = time.time()
+    cached = _AI_EMAIL_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _EMAIL_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    if len(_AI_EMAIL_CACHE) > 512:
+        _AI_EMAIL_CACHE.clear()
+
+    system_prompt = (
+        "You are an anti-abuse and email authenticity specialist for HealthCatch AI, a patient healthcare platform. "
+        "Decide if an email should be allowed for registration. "
+        "BLOCK ONLY: temporary/disposable/burner email services, obscure throwaway domains, obvious typos of major providers, "
+        "or unmistakable bot/fake placeholder addresses (like fake1234 or keyboard mash). "
+        "ALLOW: legitimate personal custom domains, corporate/employer domains, universities (.edu/.ac), healthcare organizations, "
+        "and ordinary personal handles with numbers or initials. "
+        "Return strict JSON only with keys: "
+        '{"verdict":"allow"|"block","risk_level":"low"|"medium"|"high","reason":"short 1-sentence reason for the user","suggested_domain":null|"string"}.'
+    )
+    user_summary = json.dumps({
+        "email": email_norm,
+        "domain": domain,
+        "full_name": (full_name or "").strip()[:80],
+        "dns_exists": dns_info.get("exists"),
+        "mx_hosts": dns_info.get("mx_hosts", []),
+        "flagged_suspicious_local": local_suspicious,
+    })
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_summary}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 220,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    for model_id in MODELS_TO_TRY[:4]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+        try:
+            resp = requests.post(
+                url,
+                headers={"Content-Type": "application/json"},
+                params={"key": GEMINI_API_KEY},
+                json=payload,
+                timeout=3.5,
+            )
+            if resp.status_code in (401, 403, 429):
+                break
+            if resp.status_code >= 400:
+                continue
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                continue
+            parts = candidates[0].get("content", {}).get("parts") or []
+            raw_reply = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+            parsed = _parse_ai_json(raw_reply)
+            if not parsed or parsed.get("verdict") not in ("allow", "block"):
+                continue
+
+            verdict_block = parsed["verdict"] == "block"
+            suggested_dom = str(parsed.get("suggested_domain") or "").strip().lower() or None
+            if suggested_dom and ("@" in suggested_dom or "." not in suggested_dom):
+                suggested_dom = None
+            suggested_email = f"{local_part}@{suggested_dom}" if verdict_block and suggested_dom else None
+            verdict = {
+                "allowed": not verdict_block,
+                "risk_level": str(parsed.get("risk_level") or ("high" if verdict_block else "low")).lower(),
+                "reason": str(parsed.get("reason") or (
+                    "This email was flagged by HealthCatch AI as temporary or synthetic."
+                    if verdict_block
+                    else "Verified by HealthCatch AI."
+                )).strip(),
+                "source": "gemini-ai",
+                "suggested_email": suggested_email,
+            }
+            _AI_EMAIL_CACHE[cache_key] = (now, verdict)
+            return verdict
+        except Exception:
+            continue
+
+    return None
+
+
+def _assess_email_authenticity_sync(email_raw: str, full_name: str = "") -> dict:
+    """Combines syntax/typo/disposable screening, live DNS MX checks, and Gemini AI risk scoring."""
+    blocked, email_norm, domain, local_suspicious = _fast_email_screen(email_raw)
+    if blocked:
+        return blocked
+
+    is_trusted_domain = domain in TRUSTED_EMAIL_DOMAINS
+    if is_trusted_domain and not local_suspicious:
+        return {
+            "allowed": True,
+            "risk_level": "low",
+            "reason": "Trusted email provider verified.",
+            "source": "trusted-provider",
+            "suggested_email": None,
+        }
+
+    dns_info = {"exists": True, "has_mx": True, "has_a": True, "null_mx": False, "mx_hosts": [], "disposable_mx": False}
+    if not is_trusted_domain:
+        dns_info = _lookup_domain_dns_sync(domain)
+        if dns_info.get("exists") is False:
+            return {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": f"The domain '{domain}' does not exist. Check for typos and enter a valid email address.",
+                "source": "dns-mx",
+                "suggested_email": None,
+            }
+        if dns_info.get("null_mx"):
+            return {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": f"The domain '{domain}' is configured to reject all incoming mail.",
+                "source": "dns-mx",
+                "suggested_email": None,
+            }
+        if dns_info.get("disposable_mx"):
+            return {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "This email domain routes to a temporary or disposable mail service, which is not permitted.",
+                "source": "dns-mx",
+                "suggested_email": None,
+            }
+        if dns_info.get("has_mx") is False and dns_info.get("has_a") is False:
+            return {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": f"No active mail server (MX record) was found for '{domain}'. Use a real email address that can receive mail.",
+                "source": "dns-mx",
+                "suggested_email": None,
+            }
+
+    ai_verdict = _assess_email_with_gemini_sync(email_norm, domain, full_name, dns_info, local_suspicious)
+    if ai_verdict is not None:
+        if ai_verdict["allowed"] and not is_trusted_domain and dns_info.get("has_mx"):
+            ai_verdict = {**ai_verdict, "source": "dns-mx+gemini-ai"}
+        return ai_verdict
+
+    if local_suspicious:
+        base_local = email_norm.split("@", 1)[0].split("+", 1)[0]
+        if any(tok in base_local for tok in _BOGUS_LOCAL_TOKENS) or re.match(
+            r"^(fake|temp|spam|trash|dummy|burner)\d*$", base_local
+        ):
+            return {
+                "allowed": False,
+                "risk_level": "high",
+                "reason": "Fake or throwaway placeholder email addresses are not permitted.",
+                "source": "heuristic-guard",
+                "suggested_email": None,
+            }
+
+    return {
+        "allowed": True,
+        "risk_level": "low",
+        "reason": "Mail server verified." if not is_trusted_domain and dns_info.get("has_mx") else "Email format verified.",
+        "source": "dns-mx" if not is_trusted_domain and dns_info.get("has_mx") else "trusted-provider",
+        "suggested_email": None,
+    }
+
+
+async def _assess_email_authenticity_async(email_raw: str, full_name: str = "") -> dict:
+    return await asyncio.to_thread(_assess_email_authenticity_sync, email_raw, full_name)
+
+
 # ── Stateless 6-Digit Email OTP Verification ─────────────────────────────
 OTP_TTL_SECONDS = 600
 
@@ -628,25 +1208,29 @@ def _deliver_otp_email(to_email: str, full_name: str, otp_code: str) -> str:
         f"<p style='color:#4d5752;font-size:13px'>This code expires in 10 minutes.</p></div>"
     )
 
+    resend_error = None
     if RESEND_API_KEY:
-        resp = requests.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {RESEND_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "from": RESEND_FROM,
-                "to": [to_email],
-                "subject": subject,
-                "text": text_body,
-                "html": html_body,
-            },
-            timeout=10,
-        )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Resend delivery failed ({resp.status_code}): {resp.text[:200]}")
-        return "resend"
+        try:
+            resp = requests.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": RESEND_FROM,
+                    "to": [to_email],
+                    "subject": subject,
+                    "text": text_body,
+                    "html": html_body,
+                },
+                timeout=10,
+            )
+            if resp.status_code < 400:
+                return "resend"
+            resend_error = f"Resend delivery failed ({resp.status_code}): {resp.text[:200]}"
+        except Exception as exc:
+            resend_error = f"Resend request error: {exc}"
 
     if SMTP_HOST and SMTP_USER and SMTP_PASS:
         msg = EmailMessage()
@@ -666,10 +1250,32 @@ def _deliver_otp_email(to_email: str, full_name: str, otp_code: str) -> str:
                 server.send_message(msg)
         return "smtp"
 
+    if resend_error:
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                f"{resend_error}. Resend free tier requires verifying your own custom domain "
+                "(free .vercel.app domains cannot be verified). Configure Gmail/Brevo SMTP in backend/.env "
+                "or verify with Firebase Email Verification."
+            ),
+        )
+
     raise HTTPException(
         status_code=503,
-        detail="Email OTP delivery is not configured on the server. Set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS.",
+        detail="Email OTP delivery is not configured on the server. Set SMTP_HOST/SMTP_USER/SMTP_PASS (Gmail App Password or Brevo) or use Firebase Email Verification.",
     )
+
+
+@app.post("/api/auth/check-email")
+@app.post("/auth/check-email")
+async def check_email_authenticity(
+    email: str = Form(...),
+    full_name: str = Form(""),
+    context: str = Form("signup"),
+):
+    """Screens signup/reset/OTP emails using syntax, disposable lists, DNS MX lookup, and Gemini AI."""
+    _ = context
+    return await _assess_email_authenticity_async(email, full_name)
 
 
 @app.post("/api/auth/send-otp")
@@ -684,6 +1290,10 @@ async def send_email_otp(
     clean_uid = uid.strip()
     if not email_norm or "@" not in email_norm or not clean_uid:
         raise HTTPException(status_code=400, detail="Valid email and user ID are required.")
+
+    email_verdict = await _assess_email_authenticity_async(email_norm, full_name)
+    if not email_verdict.get("allowed", True):
+        raise HTTPException(status_code=400, detail=email_verdict.get("reason") or "Disposable or invalid email addresses are not permitted.")
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     nonce = secrets.token_hex(12)
@@ -871,6 +1481,7 @@ def _purge_account_row_sync(uid: str, reason: str = "14-day cooldown expired") -
         "phone": "",
         "dob": "",
         "age": None,
+        "blood_group": "",
         "deletion_reason": reason[:240],
         "updated_at": now_iso,
     }
@@ -919,6 +1530,7 @@ async def sync_account_profile(
     dob: str = Form(""),
     age: str = Form(""),
     gender: str = Form(""),
+    blood_group: str = Form(""),
     auth_provider: str = Form(""),
     verified: str = Form("false"),
     verified_method: str = Form(""),
@@ -931,6 +1543,10 @@ async def sync_account_profile(
     def _sync():
         uid = caller["uid"]
         existing = _fetch_account_row_sync(uid)
+        if not existing and caller["email"]:
+            blocked, _, _, _ = _fast_email_screen(caller["email"])
+            if blocked:
+                raise HTTPException(status_code=400, detail=blocked["reason"])
         now_iso = _now_utc().isoformat()
 
         parsed_age = None
@@ -958,6 +1574,7 @@ async def sync_account_profile(
             "dob": dob.strip() or (existing or {}).get("dob", ""),
             "age": parsed_age if parsed_age is not None else (existing or {}).get("age"),
             "gender": (gender.strip() or (existing or {}).get("gender") or "unspecified"),
+            "blood_group": (blood_group.strip() or (existing or {}).get("blood_group", "")),
             "auth_provider": (auth_provider.strip() or (existing or {}).get("auth_provider") or "password"),
             "verified": merged_verified,
             "verified_method": merged_method,

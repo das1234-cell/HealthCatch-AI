@@ -9,6 +9,7 @@ create table if not exists public.hc_accounts (
   dob text not null default '',
   age integer,
   gender text not null default 'unspecified',
+  blood_group text not null default '',
   auth_provider text not null default 'password',
   verified boolean not null default false,
   verified_method text not null default '',
@@ -26,5 +27,8 @@ create index if not exists idx_hc_accounts_status_purge
 
 create index if not exists idx_hc_accounts_email
   on public.hc_accounts (email);
+
+alter table public.hc_accounts
+  add column if not exists blood_group text not null default '';
 
 alter table public.hc_accounts enable row level security;

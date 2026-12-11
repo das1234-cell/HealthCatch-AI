@@ -34,6 +34,7 @@ import {
 import { soundEngine } from '../utils/qr';
 import {
   INITIAL_AI_MESSAGE,
+  BLOOD_GROUP_OPTIONS,
   MOCK_DOCTORS_LIST,
   INITIAL_MARKET_ITEMS,
   INITIAL_MEDICATIONS,
@@ -246,11 +247,14 @@ export default function DashboardApp({
     if (userSession?.age && userSession.age !== userAge) {
       setUserAge(userSession.age);
     }
+    if (userSession?.bloodGroup && userSession.bloodGroup !== userBloodGroup) {
+      setUserBloodGroup(userSession.bloodGroup);
+    }
     if (userSession?.phone && !userEmergencyContact) {
       setUserEmergencyContact(userSession.phone);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userSession?.displayName, userSession?.dob, userSession?.age, userSession?.phone]);
+  }, [userSession?.displayName, userSession?.dob, userSession?.age, userSession?.bloodGroup, userSession?.phone]);
 
   // Persisted daily vitals state
   const [waterGlasses, setWaterGlasses] = usePersistentState(`${storagePrefix}_water_${todayKey}`, 8);
@@ -546,6 +550,7 @@ export default function DashboardApp({
             dob: userDob,
             age: cleanAge,
             gender: metricsGender,
+            bloodGroup: userBloodGroup,
             verified: true,
           });
         } catch {
@@ -3539,7 +3544,21 @@ export default function DashboardApp({
                       </div>
                       <div>
                         <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Blood group</label>
-                        <input type="text" value={userBloodGroup} onChange={(e) => setUserBloodGroup(e.target.value)} style={inputBase} />
+                        <select
+                          aria-label="Blood group"
+                          value={userBloodGroup}
+                          onChange={(e) => setUserBloodGroup(e.target.value)}
+                          style={{ ...inputBase, cursor: 'pointer' }}
+                        >
+                          {!BLOOD_GROUP_OPTIONS.includes(userBloodGroup) && userBloodGroup && (
+                            <option value={userBloodGroup}>{userBloodGroup}</option>
+                          )}
+                          {BLOOD_GROUP_OPTIONS.map((bg) => (
+                            <option key={bg} value={bg}>
+                              {bg}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Emergency contact phone</label>

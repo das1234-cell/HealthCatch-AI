@@ -87,11 +87,20 @@ function buildMemberSession(user, overrides = {}) {
     age,
     phone: overrides.phone || stored?.phone || pendingMatches?.phone || '',
     gender: overrides.gender || stored?.gender || pendingMatches?.gender || 'unspecified',
-    bloodGroup: overrides.bloodGroup || stored?.bloodGroup || 'O Positive (O+)',
+    bloodGroup: overrides.bloodGroup || stored?.bloodGroup || pendingMatches?.bloodGroup || '',
     targetSteps: overrides.targetSteps ?? stored?.targetSteps ?? 10000,
     targetWater: overrides.targetWater ?? stored?.targetWater ?? 3.0,
     isGuest: false,
   };
+}
+
+function hasCompletePersonalInfo(session) {
+  return Boolean(
+    (session?.displayName || '').trim() &&
+      session?.dob &&
+      (session?.phone || '').trim() &&
+      (session?.bloodGroup || '').trim()
+  );
 }
 
 function App() {
@@ -158,15 +167,21 @@ function App() {
     try {
       const cred = await signInWithEmailLink(auth, targetEmail, window.location.href);
       const priorProfile = readStoredSignupProfile(cred.user.uid) || (pendingLink?.uid ? readStoredSignupProfile(pendingLink.uid) : null);
-      const mergedName = cred.user.displayName || pendingLink?.fullName || priorProfile?.fullName || '';
+      const mergedName = pendingLink?.fullName || priorProfile?.fullName || cred.user.displayName || '';
       const mergedDob = priorProfile?.dob || pendingLink?.dob || '';
       const mergedAge = priorProfile?.age ?? pendingLink?.age ?? (mergedDob ? calculateAgeFromDob(mergedDob) : null);
+      const mergedPhone = priorProfile?.phone || pendingLink?.phone || '';
+      const mergedGender = priorProfile?.gender || pendingLink?.gender || 'unspecified';
+      const mergedBloodGroup = priorProfile?.bloodGroup || pendingLink?.bloodGroup || '';
       saveUserProfile(cred.user.uid, {
         ...(priorProfile || {}),
         fullName: mergedName,
         email: cred.user.email || targetEmail,
         dob: mergedDob,
         age: mergedAge,
+        phone: mergedPhone,
+        gender: mergedGender,
+        bloodGroup: mergedBloodGroup,
         photoURL: cred.user.photoURL || pendingLink?.photoURL || priorProfile?.photoURL,
       });
       saveVerificationState(cred.user.uid, {
@@ -181,10 +196,11 @@ function App() {
       const idToken = await cred.user.getIdToken();
       const synced = await syncMemberAccount(idToken, {
         fullName: mergedName,
-        phone: priorProfile?.phone || '',
+        phone: mergedPhone,
         dob: mergedDob,
         age: mergedAge,
-        gender: priorProfile?.gender || '',
+        gender: mergedGender,
+        bloodGroup: mergedBloodGroup,
         authProvider: 'google',
         verified: true,
         verifiedMethod: 'google_link',
@@ -208,40 +224,52 @@ function App() {
         return true;
       }
 
+      const finalName = synced?.account?.full_name || mergedName;
       const finalDob = synced?.account?.dob || mergedDob;
       const finalAge = synced?.account?.age ?? mergedAge ?? (finalDob ? calculateAgeFromDob(finalDob) : null);
-      if (!finalDob) {
+      const finalPhone = synced?.account?.phone || mergedPhone;
+      const finalGender = synced?.account?.gender || mergedGender;
+      const finalBloodGroup = synced?.account?.blood_group || mergedBloodGroup;
+
+      saveUserProfile(cred.user.uid, {
+        fullName: finalName,
+        dob: finalDob,
+        age: finalAge,
+        phone: finalPhone,
+        gender: finalGender,
+        bloodGroup: finalBloodGroup,
+      });
+
+      const session = buildMemberSession(cred.user, {
+        displayName: finalName,
+        dob: finalDob,
+        age: finalAge,
+        phone: finalPhone,
+        gender: finalGender,
+        bloodGroup: finalBloodGroup,
+        photoURL: cred.user.photoURL || pendingLink?.photoURL || priorProfile?.photoURL,
+      });
+
+      if (!hasCompletePersonalInfo(session)) {
         setAccountLock(null);
         setUserSession(null);
         setIsLoggedIn(false);
         setPendingVerification({
           uid: cred.user.uid,
           email: cred.user.email || targetEmail,
-          displayName: mergedName,
+          displayName: finalName,
           photoURL: cred.user.photoURL || pendingLink?.photoURL || priorProfile?.photoURL || '',
-          dob: '',
-          age: null,
-          phone: priorProfile?.phone || synced?.account?.phone || '',
-          gender: priorProfile?.gender || synced?.account?.gender || 'unspecified',
-          mode: 'google_dob',
+          dob: finalDob,
+          age: finalAge,
+          phone: finalPhone,
+          gender: finalGender,
+          bloodGroup: finalBloodGroup,
+          mode: 'google_profile',
           alreadyVerified: true,
         });
         return true;
       }
 
-      saveUserProfile(cred.user.uid, {
-        dob: finalDob,
-        age: finalAge,
-        phone: synced?.account?.phone || priorProfile?.phone || '',
-        gender: synced?.account?.gender || priorProfile?.gender || '',
-      });
-
-      const session = buildMemberSession(cred.user, {
-        displayName: mergedName,
-        dob: finalDob,
-        age: finalAge,
-        photoURL: cred.user.photoURL || pendingLink?.photoURL || priorProfile?.photoURL,
-      });
       setPendingVerification(null);
       setAccountLock(null);
       setUserSession(session);
@@ -297,6 +325,7 @@ function App() {
             dob: serverAcc.dob,
             age: serverAcc.age,
             gender: serverAcc.gender,
+            bloodGroup: serverAcc.blood_group,
             email: serverAcc.email || user.email,
           });
           if (serverAcc.verified && !readVerificationState(user.uid)?.verified) {
@@ -307,6 +336,16 @@ function App() {
               verifiedAt: Date.now(),
             });
           }
+        }
+
+        const isGoogle = isGoogleProviderUser(user);
+        if (!isGoogle && user.emailVerified && !readVerificationState(user.uid)?.verified) {
+          saveVerificationState(user.uid, {
+            verified: true,
+            method: 'firebase_email',
+            email: user.email,
+            verifiedAt: Date.now(),
+          });
         }
 
         const memberSummary = buildMemberSession(user);
@@ -327,8 +366,7 @@ function App() {
 
         setAccountLock(null);
         const verification = readVerificationState(user.uid);
-        const isGoogle = isGoogleProviderUser(user);
-        if (isGoogle && !memberSummary.dob) {
+        if (isGoogle && !hasCompletePersonalInfo(memberSummary)) {
           setIsLoggedIn(false);
           setUserSession(null);
           setPendingVerification({
@@ -336,11 +374,12 @@ function App() {
             email: user.email || memberSummary.email,
             displayName: memberSummary.displayName,
             photoURL: memberSummary.photoURL,
-            dob: '',
-            age: null,
+            dob: memberSummary.dob,
+            age: memberSummary.age,
             phone: memberSummary.phone,
             gender: memberSummary.gender,
-            mode: 'google_dob',
+            bloodGroup: memberSummary.bloodGroup,
+            mode: 'google_profile',
             alreadyVerified: verification?.verified === true,
           });
         } else if (verification?.verified === true) {
@@ -360,6 +399,7 @@ function App() {
             age: memberSummary.age,
             phone: memberSummary.phone,
             gender: memberSummary.gender,
+            bloodGroup: memberSummary.bloodGroup,
             mode,
             alreadyVerified: false,
           });
@@ -630,17 +670,34 @@ function App() {
               emailLinkNeedsEmail={emailLinkNeedsEmail}
               emailLinkError={emailLinkError}
               onConfirmEmailLinkEmail={completeGoogleEmailLink}
-              onGoogleDobCompleted={({ uid, dob, age, alreadyVerified }) => {
-                if (!uid || !dob) return;
+              onGoogleProfileCompleted={({ uid, fullName, dob, age, gender, bloodGroup, phone, alreadyVerified }) => {
+                if (!uid || !dob || !phone || !bloodGroup) return;
                 if (alreadyVerified && auth?.currentUser) {
-                  const hydrated = buildMemberSession(auth.currentUser, { dob, age });
+                  const hydrated = buildMemberSession(auth.currentUser, {
+                    displayName: fullName,
+                    dob,
+                    age,
+                    gender,
+                    bloodGroup,
+                    phone,
+                  });
                   setPendingVerification(null);
                   setUserSession(hydrated);
                   setIsLoggedIn(true);
                 } else {
                   setPendingVerification((prev) =>
                     prev && prev.uid === uid
-                      ? { ...prev, dob, age, mode: 'google_link', alreadyVerified: false }
+                      ? {
+                          ...prev,
+                          displayName: fullName || prev.displayName,
+                          dob,
+                          age,
+                          gender,
+                          bloodGroup,
+                          phone,
+                          mode: 'google_link',
+                          alreadyVerified: false,
+                        }
                       : prev
                   );
                 }
@@ -677,7 +734,7 @@ function App() {
                 const hydrated = auth?.currentUser
                   ? buildMemberSession(auth.currentUser, session)
                   : session;
-                if (isGoogleProviderUser(auth?.currentUser) && !hydrated.dob) {
+                if (isGoogleProviderUser(auth?.currentUser) && !hasCompletePersonalInfo(hydrated)) {
                   setIsLoggedIn(false);
                   setUserSession(null);
                   setPendingVerification({
@@ -685,11 +742,12 @@ function App() {
                     email: hydrated.email,
                     displayName: hydrated.displayName,
                     photoURL: hydrated.photoURL,
-                    dob: '',
-                    age: null,
+                    dob: hydrated.dob,
+                    age: hydrated.age,
                     phone: hydrated.phone,
                     gender: hydrated.gender,
-                    mode: 'google_dob',
+                    bloodGroup: hydrated.bloodGroup,
+                    mode: 'google_profile',
                     alreadyVerified: true,
                   });
                   return;

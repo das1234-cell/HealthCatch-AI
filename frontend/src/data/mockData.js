@@ -103,6 +103,17 @@ export const SOUNDSCAPE_TRACKS = [
   { id: 'Delta', label: '144 Hz harmonic drift', tone: 'Gentle low-frequency drone' },
 ];
 
+export const BLOOD_GROUP_OPTIONS = [
+  'O Positive (O+)',
+  'O Negative (O-)',
+  'A Positive (A+)',
+  'A Negative (A-)',
+  'B Positive (B+)',
+  'B Negative (B-)',
+  'AB Positive (AB+)',
+  'AB Negative (AB-)',
+];
+
 export const INITIAL_AI_MESSAGE = {
   sender: 'bot',
   text: 'Share symptoms, nutrition questions, or attach a lab report or prescription for plain-language review.',

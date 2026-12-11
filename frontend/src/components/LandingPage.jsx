@@ -10,6 +10,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendSignInLinkToEmail,
+  sendEmailVerification,
   sendPasswordResetEmail,
   updateProfile,
 } from 'firebase/auth';
@@ -17,10 +18,11 @@ import { auth, provider } from '../firebase';
 import heroDarkUrl from '../assets/hero-dark.webp';
 import heroLightUrl from '../assets/hero-light.webp';
 import AiAssistantPanel from './AiAssistantPanel';
-import { INITIAL_AI_MESSAGE } from '../data/mockData';
+import { INITIAL_AI_MESSAGE, BLOOD_GROUP_OPTIONS } from '../data/mockData';
 import { BrandMark, Card, GoogleIcon, InputField, SectionHeader } from './ui';
 import {
   apiUrl,
+  checkEmailAuthenticity,
   fetchApiHealth,
   syncMemberAccount,
   fetchMemberAccountStatus,
@@ -71,6 +73,104 @@ function readCachedOtpToken(uid) {
   return '';
 }
 
+function PersonalInfoFields({
+  fullName,
+  setFullName,
+  dob,
+  setDob,
+  gender,
+  setGender,
+  bloodGroup,
+  setBloodGroup,
+  phone,
+  setPhone,
+}) {
+  const dobAge = calculateAgeFromDob(dob);
+  const selectStyle = {
+    width: '100%',
+    height: 40,
+    background: 'var(--input-bg)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: 8,
+    color: 'var(--text-primary)',
+    padding: '0 12px',
+    fontSize: 13,
+    cursor: 'pointer',
+  };
+
+  return (
+    <>
+      <InputField
+        label="Full name"
+        icon={<User size={16} strokeWidth={1.5} />}
+        type="text"
+        placeholder="Full name"
+        value={fullName}
+        onChange={(e) => setFullName(e.target.value)}
+        required
+      />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <InputField
+          label={dobAge !== null ? `Date of birth (${dobAge} yrs)` : 'Date of birth'}
+          icon={<Calendar size={16} strokeWidth={1.5} />}
+          type="date"
+          title="Date of birth"
+          aria-label="Date of birth"
+          max={getLocalDateKey()}
+          value={dob}
+          onChange={(e) => setDob(e.target.value)}
+          required
+        />
+        <div style={{ marginBottom: 12 }}>
+          <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>
+            Gender
+          </label>
+          <select
+            aria-label="Gender"
+            value={gender}
+            onChange={(e) => setGender(e.target.value)}
+            style={selectStyle}
+          >
+            <option value="unspecified">Prefer not to say</option>
+            <option value="male">Male</option>
+            <option value="female">Female</option>
+          </select>
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div style={{ marginBottom: 12 }}>
+          <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>
+            Blood group
+          </label>
+          <select
+            aria-label="Blood group"
+            value={bloodGroup}
+            onChange={(e) => setBloodGroup(e.target.value)}
+            required
+            style={selectStyle}
+          >
+            <option value="">Select blood group</option>
+            {BLOOD_GROUP_OPTIONS.map((bg) => (
+              <option key={bg} value={bg}>
+                {bg}
+              </option>
+            ))}
+          </select>
+        </div>
+        <InputField
+          label="Phone number"
+          icon={<Phone size={16} strokeWidth={1.5} />}
+          type="tel"
+          placeholder="e.g. +91 98765 43210"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          required
+        />
+      </div>
+    </>
+  );
+}
+
 export default function LandingPage({
   onLogin,
   onGuestLogin,
@@ -80,10 +180,10 @@ export default function LandingPage({
   emailLinkNeedsEmail,
   emailLinkError,
   onConfirmEmailLinkEmail,
-  onGoogleDobCompleted,
+  onGoogleProfileCompleted,
   onCancelVerification,
 }) {
-  const [authView, setAuthView] = useState('login'); // 'login' | 'signup' | 'reset' | 'verify-otp' | 'verify-google-dob' | 'verify-google-link' | 'confirm-email-link'
+  const [authView, setAuthView] = useState('login'); // 'login' | 'signup' | 'reset' | 'verify-otp' | 'verify-firebase-email' | 'verify-google-profile' | 'verify-google-link' | 'confirm-email-link'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [heroChatMessages, setHeroChatMessages] = useState([INITIAL_AI_MESSAGE]);
@@ -92,18 +192,28 @@ export default function LandingPage({
 
   const [fullName, setFullName] = useState('');
   const [dob, setDob] = useState('');
-  const [googleDob, setGoogleDob] = useState('');
   const [phone, setPhone] = useState('');
   const [gender, setGender] = useState('unspecified');
+  const [bloodGroup, setBloodGroup] = useState('');
+
+  const [googleFullName, setGoogleFullName] = useState(null);
+  const [googleDob, setGoogleDob] = useState(null);
+  const [googlePhone, setGooglePhone] = useState(null);
+  const [googleGender, setGoogleGender] = useState(null);
+  const [googleBloodGroup, setGoogleBloodGroup] = useState(null);
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpChallengeToken, setOtpChallengeToken] = useState('');
   const [otpTarget, setOtpTarget] = useState(null);
+  const [firebaseVerifyFallback, setFirebaseVerifyFallback] = useState(false);
   const [googleVerifyTarget, setGoogleVerifyTarget] = useState(null);
   const [googleLinkSent, setGoogleLinkSent] = useState(false);
   const [emailLinkConfirmInput, setEmailLinkConfirmInput] = useState('');
+  const [suggestedEmailFix, setSuggestedEmailFix] = useState('');
+  const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [authError, setAuthError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
@@ -129,9 +239,11 @@ export default function LandingPage({
 
   const activeAuthView = emailLinkNeedsEmail
     ? 'confirm-email-link'
+    : firebaseVerifyFallback
+    ? 'verify-firebase-email'
     : pendingVerification
-    ? pendingVerification.mode === 'google_dob'
-      ? 'verify-google-dob'
+    ? pendingVerification.mode === 'google_profile'
+      ? 'verify-google-profile'
       : pendingVerification.mode === 'google_link'
       ? 'verify-google-link'
       : 'verify-otp'
@@ -146,8 +258,23 @@ export default function LandingPage({
     : apiHealth.apiKeyConfigured
     ? 'Gemini API ready'
     : 'Clinical fallback';
-  const googleDobAge = calculateAgeFromDob(googleDob);
-  const signupDobAge = calculateAgeFromDob(dob);
+
+  const pendingGoogleProfile =
+    pendingVerification?.mode === 'google_profile' ? pendingVerification : null;
+  const effectiveGoogleFullName =
+    googleFullName ?? (googleVerifyTarget?.displayName || pendingGoogleProfile?.displayName || '');
+  const effectiveGoogleDob =
+    googleDob ?? (googleVerifyTarget?.dob || pendingGoogleProfile?.dob || '');
+  const effectiveGooglePhone =
+    googlePhone ?? (googleVerifyTarget?.phone || pendingGoogleProfile?.phone || '');
+  const effectiveGoogleGender =
+    googleGender ??
+    ((googleVerifyTarget?.gender && googleVerifyTarget.gender !== 'unspecified'
+      ? googleVerifyTarget.gender
+      : pendingGoogleProfile?.gender) ||
+      'unspecified');
+  const effectiveGoogleBloodGroup =
+    googleBloodGroup ?? (googleVerifyTarget?.bloodGroup || pendingGoogleProfile?.bloodGroup || '');
 
   useEffect(() => {
     if (emailLinkNeedsEmail || pendingVerification) {
@@ -160,8 +287,41 @@ export default function LandingPage({
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const assertAuthenticEmail = async (targetEmail, targetName = '', context = 'signup') => {
+    setIsCheckingEmail(true);
+    try {
+      const emailCheck = await checkEmailAuthenticity(targetEmail, targetName, context);
+      if (emailCheck && emailCheck.allowed === false) {
+        setSuggestedEmailFix(emailCheck.suggested_email || '');
+        throw new Error(
+          emailCheck.reason || 'Temporary, disposable, or invalid email addresses are not permitted.'
+        );
+      }
+      setSuggestedEmailFix('');
+    } finally {
+      setIsCheckingEmail(false);
+    }
+  };
+
+  const sendFirebaseEmailVerificationFallback = async (target, reasonNote = '') => {
+    if (!auth?.currentUser) {
+      throw new Error(reasonNote || 'Could not send verification email.');
+    }
+    await assertAuthenticEmail(target.email, target.displayName || '', 'otp');
+    setOtpTarget(target);
+    setFirebaseVerifyFallback(true);
+    setAuthView('verify-firebase-email');
+    await sendEmailVerification(auth.currentUser);
+    setSuccessMsg(
+      reasonNote
+        ? `${reasonNote} Sent a Firebase verification link to ${target.email} instead. Click the link in your inbox, then press "I verified my email".`
+        : `Sent a Firebase verification link to ${target.email}. Click the link in your inbox, then press "I verified my email".`
+    );
+  };
+
   const requestOtpForMember = async (target) => {
     setOtpTarget(target);
+    setFirebaseVerifyFallback(false);
     setAuthView('verify-otp');
     setOtpCode('');
 
@@ -176,7 +336,12 @@ export default function LandingPage({
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.detail || 'Could not send 6-digit verification code.');
+      const detail = data.detail || 'Could not send 6-digit verification code.';
+      if ((response.status === 503 || response.status === 502) && auth?.currentUser) {
+        await sendFirebaseEmailVerificationFallback(target, 'Server OTP mailer unavailable on this host.');
+        return;
+      }
+      throw new Error(detail);
     }
 
     setOtpChallengeToken(data.challenge_token);
@@ -194,6 +359,63 @@ export default function LandingPage({
     setSuccessMsg(`Sent a 6-digit verification code to ${target.email}.`);
   };
 
+  const handleCheckFirebaseEmailVerified = async () => {
+    const target = otpTarget || pendingVerification;
+    if (!auth?.currentUser || !target?.uid) return;
+    setAuthError('');
+    setSuccessMsg('');
+    setIsAuthLoading(true);
+    try {
+      await auth.currentUser.reload();
+      if (!auth.currentUser.emailVerified) {
+        setAuthError('Email is not verified yet. Open the verification link in your inbox, then try again.');
+        return;
+      }
+
+      saveVerificationState(target.uid, {
+        verified: true,
+        method: 'firebase_email',
+        email: target.email,
+        verifiedAt: Date.now(),
+      });
+
+      const stored = readStoredSignupProfile(target.uid);
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        await syncMemberAccount(idToken, {
+          fullName: stored?.fullName || target.displayName || '',
+          phone: stored?.phone || target.phone || '',
+          dob: stored?.dob || target.dob || '',
+          age: stored?.age ?? target.age ?? calculateAgeFromDob(stored?.dob || target.dob),
+          gender: stored?.gender || target.gender || 'unspecified',
+          bloodGroup: stored?.bloodGroup || target.bloodGroup || '',
+          authProvider: 'password',
+          verified: true,
+          verifiedMethod: 'firebase_email',
+        });
+      } catch {
+        // ignore optional Supabase sync errors
+      }
+
+      setFirebaseVerifyFallback(false);
+      toast('Email verified');
+      onLogin({
+        uid: target.uid,
+        displayName: stored?.fullName || target.displayName,
+        email: target.email,
+        dob: stored?.dob || target.dob || '',
+        age: stored?.age ?? target.age ?? calculateAgeFromDob(stored?.dob || target.dob),
+        phone: stored?.phone || target.phone || '',
+        gender: stored?.gender || target.gender || 'unspecified',
+        bloodGroup: stored?.bloodGroup || target.bloodGroup || '',
+      });
+    } catch (err) {
+      setAuthError(formatAuthError(err, 'Could not confirm email verification status.'));
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
   const sendGoogleVerificationLink = async (target) => {
     if (!auth) return;
     writePendingEmailLink({
@@ -203,6 +425,9 @@ export default function LandingPage({
       photoURL: target.photoURL,
       dob: target.dob || '',
       age: target.age ?? null,
+      phone: target.phone || '',
+      gender: target.gender || 'unspecified',
+      bloodGroup: target.bloodGroup || '',
     });
 
     const actionCodeSettings = {
@@ -254,6 +479,7 @@ export default function LandingPage({
           dob: serverAcc.dob || existingProfile?.dob || '',
           age: serverAcc.age ?? existingProfile?.age ?? null,
           gender: serverAcc.gender || existingProfile?.gender || '',
+          bloodGroup: serverAcc.blood_group || existingProfile?.bloodGroup || '',
           email: serverAcc.email || cred.user.email || '',
         });
         if (serverAcc.verified && !readVerificationState(cred.user.uid)?.verified) {
@@ -273,44 +499,63 @@ export default function LandingPage({
         }
       }
 
+      const resolvedName = serverAcc?.full_name || existingProfile?.fullName || cred.user.displayName || '';
       const resolvedDob = serverAcc?.dob || existingProfile?.dob || '';
       const resolvedAge =
         serverAcc?.age ??
         existingProfile?.age ??
         (resolvedDob ? calculateAgeFromDob(resolvedDob) : null);
+      const resolvedPhone = serverAcc?.phone || existingProfile?.phone || '';
+      const resolvedGender = serverAcc?.gender || existingProfile?.gender || 'unspecified';
+      const resolvedBloodGroup = serverAcc?.blood_group || existingProfile?.bloodGroup || '';
+
       const verifiedState = readVerificationState(cred.user.uid);
       const isAlreadyVerified = verifiedState?.verified === true;
       const target = {
         uid: cred.user.uid,
         email: cred.user.email,
-        displayName: serverAcc?.full_name || existingProfile?.fullName || cred.user.displayName || '',
+        displayName: resolvedName,
         photoURL: cred.user.photoURL || '',
         dob: resolvedDob,
         age: resolvedAge,
+        phone: resolvedPhone,
+        gender: resolvedGender,
+        bloodGroup: resolvedBloodGroup,
         alreadyVerified: isAlreadyVerified,
       };
 
-      if (!resolvedDob) {
+      const isProfileComplete = Boolean(resolvedName && resolvedDob && resolvedPhone && resolvedBloodGroup);
+      if (!isProfileComplete) {
         await syncMemberAccount(idToken, {
           fullName: target.displayName,
+          phone: resolvedPhone,
+          dob: resolvedDob,
+          age: resolvedAge,
+          gender: resolvedGender,
+          bloodGroup: resolvedBloodGroup,
           authProvider: 'google',
           verified: isAlreadyVerified,
           verifiedMethod: isAlreadyVerified ? verifiedState?.method || 'google_link' : '',
         });
         setGoogleVerifyTarget(target);
-        setGoogleDob('');
+        setGoogleFullName(null);
+        setGoogleDob(null);
+        setGooglePhone(null);
+        setGoogleGender(null);
+        setGoogleBloodGroup(null);
         setGoogleLinkSent(false);
-        setAuthView('verify-google-dob');
+        setAuthView('verify-google-profile');
         return;
       }
 
       if (isAlreadyVerified) {
         await syncMemberAccount(idToken, {
           fullName: target.displayName,
-          phone: serverAcc?.phone || existingProfile?.phone || '',
+          phone: resolvedPhone,
           dob: resolvedDob,
           age: resolvedAge,
-          gender: serverAcc?.gender || existingProfile?.gender || '',
+          gender: resolvedGender,
+          bloodGroup: resolvedBloodGroup,
           authProvider: 'google',
           verified: true,
           verifiedMethod: verifiedState.method || 'google_link',
@@ -322,16 +567,20 @@ export default function LandingPage({
           photoURL: cred.user.photoURL,
           dob: resolvedDob,
           age: resolvedAge,
-          phone: serverAcc?.phone || existingProfile?.phone || '',
-          gender: serverAcc?.gender || existingProfile?.gender || 'unspecified',
+          phone: resolvedPhone,
+          gender: resolvedGender,
+          bloodGroup: resolvedBloodGroup,
         });
         return;
       }
 
       await syncMemberAccount(idToken, {
         fullName: target.displayName,
+        phone: resolvedPhone,
         dob: resolvedDob,
         age: resolvedAge,
+        gender: resolvedGender,
+        bloodGroup: resolvedBloodGroup,
         authProvider: 'google',
         verified: false,
       });
@@ -348,13 +597,24 @@ export default function LandingPage({
     }
   };
 
-  const handleGoogleDobSubmit = async (e) => {
+  const handleGoogleProfileSubmit = async (e) => {
     e.preventDefault();
     const target = googleVerifyTarget || pendingVerification;
     if (!target?.uid) return;
-    const computedAge = calculateAgeFromDob(googleDob);
-    if (!googleDob || computedAge === null) {
+    const trimmedName = effectiveGoogleFullName.trim();
+    const trimmedPhone = effectiveGooglePhone.trim();
+    const computedAge = calculateAgeFromDob(effectiveGoogleDob);
+
+    if (!trimmedName || !effectiveGoogleDob || !effectiveGoogleBloodGroup || !trimmedPhone) {
+      setAuthError('Complete your full name, date of birth, blood group, and phone number.');
+      return;
+    }
+    if (computedAge === null) {
       setAuthError('Enter a valid date of birth.');
+      return;
+    }
+    if (trimmedPhone.replace(/\D/g, '').length < 7) {
+      setAuthError('Enter a valid phone number.');
       return;
     }
 
@@ -363,11 +623,14 @@ export default function LandingPage({
     setIsAuthLoading(true);
     try {
       saveUserProfile(target.uid, {
-        fullName: target.displayName || '',
+        fullName: trimmedName,
         email: target.email || '',
         photoURL: target.photoURL || '',
-        dob: googleDob,
+        dob: effectiveGoogleDob,
         age: computedAge,
+        gender: effectiveGoogleGender || 'unspecified',
+        bloodGroup: effectiveGoogleBloodGroup,
+        phone: trimmedPhone,
       });
 
       const isAlreadyVerified = Boolean(
@@ -375,11 +638,17 @@ export default function LandingPage({
       );
 
       if (auth?.currentUser) {
+        if (auth.currentUser.displayName !== trimmedName) {
+          await updateProfile(auth.currentUser, { displayName: trimmedName }).catch(() => {});
+        }
         const idToken = await auth.currentUser.getIdToken();
         await syncMemberAccount(idToken, {
-          fullName: target.displayName || auth.currentUser.displayName || '',
-          dob: googleDob,
+          fullName: trimmedName,
+          phone: trimmedPhone,
+          dob: effectiveGoogleDob,
           age: computedAge,
+          gender: effectiveGoogleGender || 'unspecified',
+          bloodGroup: effectiveGoogleBloodGroup,
           authProvider: 'google',
           verified: isAlreadyVerified,
           verifiedMethod: isAlreadyVerified ? readVerificationState(target.uid)?.method || 'google_link' : '',
@@ -387,41 +656,58 @@ export default function LandingPage({
       }
 
       if (isAlreadyVerified) {
-        toast('Date of birth saved');
-        if (onGoogleDobCompleted) {
-          onGoogleDobCompleted({
+        toast('Personal profile saved');
+        if (onGoogleProfileCompleted) {
+          onGoogleProfileCompleted({
             uid: target.uid,
-            dob: googleDob,
+            fullName: trimmedName,
+            dob: effectiveGoogleDob,
             age: computedAge,
+            gender: effectiveGoogleGender || 'unspecified',
+            bloodGroup: effectiveGoogleBloodGroup,
+            phone: trimmedPhone,
             alreadyVerified: true,
           });
         } else {
           onLogin({
             uid: target.uid,
-            displayName: target.displayName,
+            displayName: trimmedName,
             email: target.email,
             photoURL: target.photoURL,
-            dob: googleDob,
+            dob: effectiveGoogleDob,
             age: computedAge,
-            phone: target.phone || '',
-            gender: target.gender || 'unspecified',
+            phone: trimmedPhone,
+            gender: effectiveGoogleGender || 'unspecified',
+            bloodGroup: effectiveGoogleBloodGroup,
           });
         }
         return;
       }
 
-      const nextTarget = { ...target, dob: googleDob, age: computedAge };
+      const nextTarget = {
+        ...target,
+        displayName: trimmedName,
+        dob: effectiveGoogleDob,
+        age: computedAge,
+        phone: trimmedPhone,
+        gender: effectiveGoogleGender || 'unspecified',
+        bloodGroup: effectiveGoogleBloodGroup,
+      };
       setGoogleVerifyTarget(nextTarget);
       setAuthView('verify-google-link');
       await sendGoogleVerificationLink(nextTarget);
-      onGoogleDobCompleted?.({
+      onGoogleProfileCompleted?.({
         uid: target.uid,
-        dob: googleDob,
+        fullName: trimmedName,
+        dob: effectiveGoogleDob,
         age: computedAge,
+        gender: effectiveGoogleGender || 'unspecified',
+        bloodGroup: effectiveGoogleBloodGroup,
+        phone: trimmedPhone,
         alreadyVerified: false,
       });
     } catch (error) {
-      setAuthError(formatAuthError(error, 'Could not save date of birth.'));
+      setAuthError(formatAuthError(error, 'Could not save profile information.'));
     } finally {
       setIsAuthLoading(false);
     }
@@ -481,6 +767,7 @@ export default function LandingPage({
             dob: stored?.dob || target.dob || '',
             age: stored?.age ?? target.age ?? calculateAgeFromDob(stored?.dob || target.dob),
             gender: stored?.gender || target.gender || 'unspecified',
+            bloodGroup: stored?.bloodGroup || target.bloodGroup || '',
             authProvider: 'password',
             verified: true,
             verifiedMethod: 'email_otp',
@@ -499,6 +786,7 @@ export default function LandingPage({
         age: stored?.age ?? target.age ?? calculateAgeFromDob(stored?.dob || target.dob),
         phone: stored?.phone || target.phone || '',
         gender: stored?.gender || target.gender || 'unspecified',
+        bloodGroup: stored?.bloodGroup || target.bloodGroup || '',
       });
     } catch (err) {
       setAuthError(err.message || 'Verification failed.');
@@ -541,7 +829,13 @@ export default function LandingPage({
     setAuthError('');
     setSuccessMsg('');
     setOtpCode('');
-    setGoogleDob('');
+    setGoogleFullName(null);
+    setGoogleDob(null);
+    setGooglePhone(null);
+    setGoogleGender(null);
+    setGoogleBloodGroup(null);
+    setFirebaseVerifyFallback(false);
+    setSuggestedEmailFix('');
     setOtpChallengeToken('');
     setOtpTarget(null);
     setGoogleVerifyTarget(null);
@@ -556,6 +850,7 @@ export default function LandingPage({
     e.preventDefault();
     setAuthError('');
     setSuccessMsg('');
+    setSuggestedEmailFix('');
     setIsAuthLoading(true);
 
     try {
@@ -567,6 +862,7 @@ export default function LandingPage({
 
       if (authView === 'reset') {
         if (!email.trim()) throw new Error('Enter your email address to reset your password.');
+        await assertAuthenticEmail(email.trim(), '', 'reset');
         await sendPasswordResetEmail(auth, email.trim());
         setSuccessMsg('Password reset instructions sent. Check your inbox.');
         return;
@@ -601,6 +897,7 @@ export default function LandingPage({
             dob: stored?.dob || '',
             age: stored?.age ?? calculateAgeFromDob(stored?.dob),
             gender: stored?.gender || 'unspecified',
+            bloodGroup: stored?.bloodGroup || '',
             authProvider: 'password',
             verified: true,
             verifiedMethod: verifiedState.method || 'email_otp',
@@ -614,6 +911,7 @@ export default function LandingPage({
             age: stored?.age ?? calculateAgeFromDob(stored?.dob),
             phone: stored?.phone || '',
             gender: stored?.gender || 'unspecified',
+            bloodGroup: stored?.bloodGroup || '',
           });
           return;
         }
@@ -626,6 +924,7 @@ export default function LandingPage({
           age: stored?.age ?? calculateAgeFromDob(stored?.dob),
           phone: stored?.phone || '',
           gender: stored?.gender || 'unspecified',
+          bloodGroup: stored?.bloodGroup || '',
         });
       } else {
         const trimmedName = fullName.trim();
@@ -633,8 +932,8 @@ export default function LandingPage({
         const trimmedEmail = email.trim();
         const computedAge = calculateAgeFromDob(dob);
 
-        if (!trimmedName || !dob || !trimmedPhone || !trimmedEmail || !password || !confirmPassword) {
-          throw new Error('Complete all required fields including date of birth and phone number.');
+        if (!trimmedName || !dob || !bloodGroup || !trimmedPhone || !trimmedEmail || !password || !confirmPassword) {
+          throw new Error('Complete all required fields including date of birth, blood group, and phone number.');
         }
         if (computedAge === null) {
           throw new Error('Enter a valid date of birth.');
@@ -645,12 +944,15 @@ export default function LandingPage({
         if (password !== confirmPassword) throw new Error('Passwords do not match.');
         if (password.length < 6) throw new Error('Password must be at least 6 characters.');
 
+        await assertAuthenticEmail(trimmedEmail, trimmedName, 'signup');
+
         writePendingSignup({
           fullName: trimmedName,
           dob,
           age: computedAge,
           phone: trimmedPhone,
           gender,
+          bloodGroup,
           email: trimmedEmail,
         });
 
@@ -662,6 +964,7 @@ export default function LandingPage({
           age: computedAge,
           phone: trimmedPhone,
           gender,
+          bloodGroup,
           email: trimmedEmail,
         });
         clearPendingSignup();
@@ -674,6 +977,7 @@ export default function LandingPage({
             dob,
             age: computedAge,
             gender,
+            bloodGroup,
             authProvider: 'password',
             verified: false,
           });
@@ -689,6 +993,7 @@ export default function LandingPage({
           age: computedAge,
           phone: trimmedPhone,
           gender,
+          bloodGroup,
         });
       }
     } catch (error) {
@@ -904,12 +1209,14 @@ export default function LandingPage({
           }}
         >
           <span>
-            {pendingVerification?.mode === 'google_dob'
-              ? `Enter date of birth for ${pendingVerification.email || 'your Google account'} to finish sign-in`
+            {pendingVerification?.mode === 'google_profile'
+              ? `Complete your personal info for ${pendingVerification.email || 'your Google account'} to finish sign-in`
               : pendingVerification?.mode === 'google_link'
               ? `Google link verification required for ${pendingVerification.email} before dashboard access`
+              : firebaseVerifyFallback
+              ? `Confirm the Firebase verification link sent to ${pendingVerification?.email || otpTarget?.email || 'your email'}`
               : pendingVerification
-              ? `6-digit email OTP verification required for ${pendingVerification.email} before dashboard access`
+              ? `Email verification required for ${pendingVerification.email} before dashboard access`
               : 'Confirm your Google email to complete link verification'}
           </span>
           <button
@@ -927,7 +1234,7 @@ export default function LandingPage({
               cursor: 'pointer',
             }}
           >
-            {pendingVerification?.mode === 'google_dob' ? 'Enter date of birth' : 'Go to verification'}
+            {pendingVerification?.mode === 'google_profile' ? 'Complete profile' : 'Go to verification'}
           </button>
         </div>
       )}
@@ -1443,8 +1750,10 @@ export default function LandingPage({
               ? 'Reset password'
               : activeAuthView === 'verify-otp'
               ? 'Verify your email'
-              : activeAuthView === 'verify-google-dob'
-              ? 'Complete your profile'
+              : activeAuthView === 'verify-firebase-email'
+              ? 'Verify your email link'
+              : activeAuthView === 'verify-google-profile'
+              ? 'Complete your personal info'
               : activeAuthView === 'verify-google-link'
               ? 'Verify Google sign-in link'
               : 'Confirm your Gmail address'}
@@ -1458,8 +1767,10 @@ export default function LandingPage({
               ? 'Enter your account email to receive password reset instructions'
               : activeAuthView === 'verify-otp'
               ? `Enter the 6-digit verification code sent to ${(otpTarget || pendingVerification)?.email || 'your email'}`
-              : activeAuthView === 'verify-google-dob'
-              ? `Signed in with Google as ${(googleVerifyTarget || pendingVerification)?.email || 'your account'}. Enter your date of birth to continue.`
+              : activeAuthView === 'verify-firebase-email'
+              ? `Open the verification link sent to ${(otpTarget || pendingVerification)?.email || 'your email'}, then confirm below`
+              : activeAuthView === 'verify-google-profile'
+              ? `Signed in with Google as ${(googleVerifyTarget || pendingVerification)?.email || 'your account'}. Enter your personal and clinical profile details to continue.`
               : activeAuthView === 'verify-google-link'
               ? `Click the verification link sent to ${(googleVerifyTarget || pendingVerification)?.email || 'your Gmail address'} to unlock the dashboard`
               : 'Enter the email address used for Google sign-in to complete link verification'}
@@ -1477,7 +1788,30 @@ export default function LandingPage({
                 fontSize: 13,
               }}
             >
-              {visibleAuthError}
+              <div>{visibleAuthError}</div>
+              {suggestedEmailFix && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail(suggestedEmailFix);
+                    setSuggestedEmailFix('');
+                    setAuthError('');
+                  }}
+                  style={{
+                    marginTop: 8,
+                    padding: '6px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Use {suggestedEmailFix}
+                </button>
+              )}
             </div>
           )}
 
@@ -1577,28 +1911,64 @@ export default function LandingPage({
                   <span>Switch account</span>
                 </button>
               </div>
-            </form>
-          ) : activeAuthView === 'verify-google-dob' ? (
-            <form onSubmit={handleGoogleDobSubmit}>
-              <InputField
-                label="Date of birth"
-                icon={<Calendar size={16} strokeWidth={1.5} />}
-                type="date"
-                title="Date of birth"
-                aria-label="Date of birth"
-                max={getLocalDateKey()}
-                value={googleDob}
-                onChange={(e) => setGoogleDob(e.target.value)}
-                required
-              />
-              {googleDob && (
-                <p className="mono" style={{ fontSize: 12, color: googleDobAge !== null ? 'var(--text-muted)' : 'var(--negative)', margin: '-4px 0 12px' }}>
-                  {googleDobAge !== null ? `Calculated age: ${googleDobAge} yrs` : 'Enter a valid past date'}
-                </p>
+              {auth?.currentUser && (
+                <button
+                  type="button"
+                  disabled={isAuthLoading}
+                  onClick={async () => {
+                    const target = otpTarget || pendingVerification;
+                    if (!target) return;
+                    setAuthError('');
+                    setSuccessMsg('');
+                    setIsAuthLoading(true);
+                    try {
+                      await sendFirebaseEmailVerificationFallback(target);
+                    } catch (err) {
+                      setAuthError(formatAuthError(err, 'Could not send Firebase verification email.'));
+                    } finally {
+                      setIsAuthLoading(false);
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    marginTop: 12,
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--accent)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    padding: '4px 0',
+                  }}
+                >
+                  Verify via Firebase email link instead
+                </button>
               )}
+            </form>
+          ) : activeAuthView === 'verify-firebase-email' ? (
+            <div>
+              <div
+                style={{
+                  background: 'var(--bg-raised)',
+                  border: '1px solid var(--border-hairline)',
+                  borderRadius: 8,
+                  padding: 16,
+                  fontSize: 13,
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.55,
+                  marginBottom: 16,
+                }}
+              >
+                Click the verification link sent to{' '}
+                <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>
+                  {(otpTarget || pendingVerification)?.email}
+                </strong>{' '}
+                (check spam if needed), then press below to open your dashboard.
+              </div>
               <button
-                type="submit"
-                disabled={isAuthLoading || googleDobAge === null}
+                type="button"
+                disabled={isAuthLoading}
+                onClick={handleCheckFirebaseEmailVerified}
                 style={{
                   width: '100%',
                   height: 44,
@@ -1608,11 +1978,101 @@ export default function LandingPage({
                   color: isDarkMode ? '#151817' : '#ffffff',
                   fontSize: 14,
                   fontWeight: 500,
-                  cursor: isAuthLoading || googleDobAge === null ? 'not-allowed' : 'pointer',
-                  opacity: isAuthLoading || googleDobAge === null ? 0.65 : 1,
+                  cursor: isAuthLoading ? 'wait' : 'pointer',
                 }}
               >
-                {isAuthLoading ? 'Saving...' : 'Save date of birth and continue'}
+                {isAuthLoading ? 'Checking status...' : 'I verified my email'}
+              </button>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                <button
+                  type="button"
+                  disabled={isAuthLoading}
+                  onClick={async () => {
+                    const target = otpTarget || pendingVerification;
+                    if (!target) return;
+                    setAuthError('');
+                    setSuccessMsg('');
+                    setIsAuthLoading(true);
+                    try {
+                      await sendFirebaseEmailVerificationFallback(target);
+                    } catch (err) {
+                      setAuthError(formatAuthError(err, 'Could not resend verification email.'));
+                    } finally {
+                      setIsAuthLoading(false);
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    height: 36,
+                    borderRadius: 8,
+                    border: '1px solid var(--border-strong)',
+                    background: 'var(--bg-raised)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <RefreshCw size={14} strokeWidth={1.5} />
+                  <span>Resend email</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetVerificationAccount}
+                  style={{
+                    flex: 1,
+                    height: 36,
+                    borderRadius: 8,
+                    border: '1px solid var(--border-strong)',
+                    background: 'transparent',
+                    color: 'var(--text-secondary)',
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <LogOut size={14} strokeWidth={1.5} />
+                  <span>Switch account</span>
+                </button>
+              </div>
+            </div>
+          ) : activeAuthView === 'verify-google-profile' ? (
+            <form onSubmit={handleGoogleProfileSubmit}>
+              <PersonalInfoFields
+                fullName={effectiveGoogleFullName}
+                setFullName={setGoogleFullName}
+                dob={effectiveGoogleDob}
+                setDob={setGoogleDob}
+                gender={effectiveGoogleGender}
+                setGender={setGoogleGender}
+                bloodGroup={effectiveGoogleBloodGroup}
+                setBloodGroup={setGoogleBloodGroup}
+                phone={effectiveGooglePhone}
+                setPhone={setGooglePhone}
+              />
+              <button
+                type="submit"
+                disabled={isAuthLoading}
+                style={{
+                  width: '100%',
+                  height: 44,
+                  borderRadius: 8,
+                  border: 'none',
+                  background: isDarkMode ? '#eef1ef' : 'var(--accent)',
+                  color: isDarkMode ? '#151817' : '#ffffff',
+                  fontSize: 14,
+                  fontWeight: 500,
+                  cursor: isAuthLoading ? 'wait' : 'pointer',
+                }}
+              >
+                {isAuthLoading ? 'Saving profile...' : 'Save profile and continue'}
               </button>
               <button
                 type="button"
@@ -1758,64 +2218,18 @@ export default function LandingPage({
             <>
           <form onSubmit={handleAuthSubmit}>
             {authView === 'signup' && (
-              <>
-                <InputField
-                  label="Full name"
-                  icon={<User size={16} strokeWidth={1.5} />}
-                  type="text"
-                  placeholder="Full name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <InputField
-                    label={signupDobAge !== null ? `Date of birth (${signupDobAge} yrs)` : 'Date of birth'}
-                    icon={<Calendar size={16} strokeWidth={1.5} />}
-                    type="date"
-                    title="Date of birth"
-                    aria-label="Date of birth"
-                    max={getLocalDateKey()}
-                    value={dob}
-                    onChange={(e) => setDob(e.target.value)}
-                    required
-                  />
-                  <div style={{ marginBottom: 12 }}>
-                    <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                      Gender
-                    </label>
-                    <select
-                      aria-label="Gender"
-                      value={gender}
-                      onChange={(e) => setGender(e.target.value)}
-                      style={{
-                        width: '100%',
-                        height: 40,
-                        background: 'var(--input-bg)',
-                        border: '1px solid var(--border-strong)',
-                        borderRadius: 8,
-                        color: 'var(--text-primary)',
-                        padding: '0 12px',
-                        fontSize: 13,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <option value="unspecified">Prefer not to say</option>
-                      <option value="male">Male</option>
-                      <option value="female">Female</option>
-                    </select>
-                  </div>
-                </div>
-                <InputField
-                  label="Phone number"
-                  icon={<Phone size={16} strokeWidth={1.5} />}
-                  type="tel"
-                  placeholder="e.g. +91 98765 43210"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  required
-                />
-              </>
+              <PersonalInfoFields
+                fullName={fullName}
+                setFullName={setFullName}
+                dob={dob}
+                setDob={setDob}
+                gender={gender}
+                setGender={setGender}
+                bloodGroup={bloodGroup}
+                setBloodGroup={setBloodGroup}
+                phone={phone}
+                setPhone={setPhone}
+              />
             )}
 
             <InputField
@@ -1823,9 +2237,28 @@ export default function LandingPage({
               type="email"
               placeholder="Email address"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (suggestedEmailFix) setSuggestedEmailFix('');
+              }}
               required
             />
+            {authView === 'signup' && (
+              <p
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 11.5,
+                  color: 'var(--text-muted)',
+                  margin: '-4px 0 12px',
+                  lineHeight: 1.4,
+                }}
+              >
+                <ShieldCheck size={13} strokeWidth={1.6} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+                <span>Protected by AI fake-email guard — permanent personal, work, or school email required.</span>
+              </p>
+            )}
 
             {authView !== 'reset' && (
               <InputField
@@ -1857,6 +2290,7 @@ export default function LandingPage({
                     setAuthView('reset');
                     setAuthError('');
                     setSuccessMsg('');
+                    setSuggestedEmailFix('');
                   }}
                   style={{
                     background: 'none',
@@ -1888,7 +2322,9 @@ export default function LandingPage({
               }}
             >
               {isAuthLoading
-                ? 'Please wait...'
+                ? isCheckingEmail
+                  ? 'Verifying email with AI...'
+                  : 'Please wait...'
                 : authView === 'login'
                 ? 'Sign in'
                 : authView === 'signup'
@@ -1953,6 +2389,7 @@ export default function LandingPage({
                 setAuthView(authView === 'login' ? 'signup' : 'login');
                 setAuthError('');
                 setSuccessMsg('');
+                setSuggestedEmailFix('');
               }}
               style={{
                 background: 'none',

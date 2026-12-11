@@ -141,6 +141,30 @@ async function parseJsonSafe(res) {
   }
 }
 
+export async function checkEmailAuthenticity(email, fullName = '', context = 'signup') {
+  const form = new FormData();
+  form.append('email', (email || '').trim());
+  form.append('full_name', (fullName || '').trim());
+  form.append('context', context);
+
+  try {
+    const res = await fetch(apiUrl('/api/auth/check-email'), {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) {
+      const errData = await parseJsonSafe(res);
+      if (res.status === 400 && errData.detail) {
+        return { allowed: false, reason: errData.detail, suggested_email: null, source: 'server-validation' };
+      }
+      return { allowed: true, reason: '', suggested_email: null, source: 'check-unavailable' };
+    }
+    return await res.json();
+  } catch {
+    return { allowed: true, reason: '', suggested_email: null, source: 'offline-skip' };
+  }
+}
+
 export async function syncMemberAccount(idToken, profile = {}) {
   if (!idToken) return null;
   try {
@@ -150,6 +174,7 @@ export async function syncMemberAccount(idToken, profile = {}) {
     form.append('dob', profile.dob || '');
     form.append('age', profile.age ? String(profile.age) : '');
     form.append('gender', profile.gender || '');
+    form.append('blood_group', profile.bloodGroup || '');
     form.append('auth_provider', profile.authProvider || '');
     form.append('verified', profile.verified ? 'true' : 'false');
     form.append('verified_method', profile.verifiedMethod || '');
