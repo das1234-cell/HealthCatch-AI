@@ -1,53 +1,96 @@
-// Deterministic 21x21 visual matrix with standard 7x7 finder patterns
-export function buildQrMatrix(payload) {
-  const size = 21;
-  const grid = Array.from({ length: size }, () => Array(size).fill(0));
+import QRCode from 'qrcode';
 
-  const placeFinder = (row0, col0) => {
-    for (let r = 0; r < 7; r += 1) {
-      for (let c = 0; c < 7; c += 1) {
-        const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-        const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[row0 + r][col0 + c] = isBorder || isCenter ? 1 : 0;
-      }
-    }
+function toBase64Url(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(token) {
+  const norm = token.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 ? '='.repeat(4 - (norm.length % 4)) : '';
+  const binary = atob(norm + pad);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function buildPassportShareUrl(passport = {}, originOverride = '') {
+  const cleanAllergies = Array.isArray(passport.allergies)
+    ? passport.allergies.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const compact = {
+    v: 1,
+    id: String(passport.id || 'HC-9482').slice(0, 24),
+    n: String(passport.name || 'Patient').slice(0, 64),
+    a: passport.age ? Number(passport.age) || '' : '',
+    d: String(passport.dob || '').slice(0, 20),
+    b: String(passport.bloodGroup || '').slice(0, 32),
+    al: cleanAllergies,
+    c: String(passport.emergencyContact || '').slice(0, 32),
   };
+  const token = toBase64Url(JSON.stringify(compact));
+  const origin =
+    originOverride ||
+    (typeof window !== 'undefined' && window.location?.origin) ||
+    'https://healthcatch-ai.vercel.app';
+  return `${origin.replace(/\/+$/, '')}/?passport=${token}`;
+}
 
-  placeFinder(0, 0);
-  placeFinder(0, size - 7);
-  placeFinder(size - 7, 0);
-
-  // Timing strips
-  for (let i = 8; i < size - 8; i += 1) {
-    const bit = i % 2 === 0 ? 1 : 0;
-    grid[6][i] = bit;
-    grid[i][6] = bit;
+export function parsePassportShareToken(searchOrUrl = '') {
+  if (!searchOrUrl || typeof searchOrUrl !== 'string') return null;
+  try {
+    const queryPart = searchOrUrl.includes('?')
+      ? searchOrUrl.slice(searchOrUrl.indexOf('?'))
+      : searchOrUrl.startsWith('passport=')
+      ? `?${searchOrUrl}`
+      : searchOrUrl;
+    const params = new URLSearchParams(queryPart);
+    const token = params.get('passport');
+    if (!token) return null;
+    const parsed = JSON.parse(fromBase64Url(token));
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      id: String(parsed.id || 'HC-9482'),
+      name: String(parsed.n || 'Patient'),
+      age: parsed.a ? Number(parsed.a) || '' : '',
+      dob: String(parsed.d || ''),
+      bloodGroup: String(parsed.b || 'Not set'),
+      allergies: Array.isArray(parsed.al) ? parsed.al.map((x) => String(x)).filter(Boolean) : [],
+      emergencyContact: String(parsed.c || ''),
+    };
+  } catch {
+    return null;
   }
+}
 
-  // Deterministic hash stream from payload
-  let seed = 2166136261;
-  for (let i = 0; i < payload.length; i += 1) {
-    seed ^= payload.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
+// Standards-compliant ISO/IEC 18004 QR bit matrix generator
+export function buildQrMatrix(payload) {
+  const text = String(payload || 'HC-9482').slice(0, 900);
+  const qr = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const { size, data } = qr.modules;
 
-  const inFinderOrMargin = (r, c) =>
-    (r < 8 && c < 8) ||
-    (r < 8 && c >= size - 8) ||
-    (r >= size - 8 && c < 8) ||
-    r === 6 ||
-    c === 6;
+  return Array.from({ length: size }, (_, r) =>
+    Array.from({ length: size }, (__, c) => (data[r * size + c] ? 1 : 0))
+  );
+}
 
-  for (let r = 0; r < size; r += 1) {
-    for (let c = 0; c < size; c += 1) {
-      if (inFinderOrMargin(r, c)) continue;
-      seed ^= (r * 31 + c * 17 + 7);
-      seed = Math.imul(seed, 16777619);
-      grid[r][c] = (seed >>> 28) & 1;
-    }
-  }
-
-  return grid;
+export async function generateQrPngDataUrl(payload, width = 512) {
+  const text = String(payload || 'HC-9482').slice(0, 900);
+  return QRCode.toDataURL(text, {
+    errorCorrectionLevel: 'M',
+    width,
+    margin: 4,
+    color: {
+      dark: '#111614',
+      light: '#ffffff',
+    },
+  });
 }
 
 // Lightweight Web Audio API soundscape generator

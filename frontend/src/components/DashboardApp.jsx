@@ -8,7 +8,7 @@ import {
   HeartHandshake, Calculator, Trophy, Footprints, Droplets, Heart,
   Check, Play, Pause, RotateCcw, Download, FileText, ShoppingCart,
   Plus, CircleGauge, MapPin, UsersRound, BriefcaseBusiness, Eye, Trash2,
-  MessageSquareText, BedDouble, Volume2, ShieldCheck, Printer, Clock, Activity
+  MessageSquareText, BedDouble, Volume2, ShieldCheck, Printer, Clock, Activity, QrCode
 } from 'lucide-react';
 import { auth } from '../firebase';
 import AiAssistantPanel from './AiAssistantPanel';
@@ -31,7 +31,7 @@ import {
   downloadTextFile,
   downloadDataUrl,
 } from '../utils/storage';
-import { soundEngine } from '../utils/qr';
+import { soundEngine, generateQrPngDataUrl, buildPassportShareUrl } from '../utils/qr';
 import {
   INITIAL_AI_MESSAGE,
   BLOOD_GROUP_OPTIONS,
@@ -297,6 +297,20 @@ export default function DashboardApp({
   const [medications, setMedications] = usePersistentState(`${storagePrefix}_meds`, INITIAL_MEDICATIONS);
   const [allergies, setAllergies] = usePersistentState(`${storagePrefix}_allergies`, ['Penicillin', 'Peanuts', 'Dust Mites']);
   const [newAllergyInput, setNewAllergyInput] = useState('');
+
+  const passportQrPayload = useMemo(
+    () =>
+      buildPassportShareUrl({
+        id: 'HC-9482',
+        name: userName || 'Patient',
+        age: userAge,
+        dob: userDob,
+        bloodGroup: userBloodGroup || 'Not set',
+        allergies,
+        emergencyContact: userEmergencyContact || '',
+      }),
+    [userName, userAge, userDob, userBloodGroup, allergies, userEmergencyContact]
+  );
 
   // Dynamic Health Score (derived directly from logged vitals)
   const healthScore = useMemo(() => {
@@ -1680,21 +1694,46 @@ export default function DashboardApp({
                       )}
                     </div>
 
-                    {/* Deterministic QR Matrix & Export */}
+                    {/* Scannable Emergency QR Passport & Export */}
                     <Card style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 12 }}>
-                      <div style={{ padding: 12, background: '#ffffff', borderRadius: 12, border: '1px solid var(--border-hairline)' }}>
+                      <div style={{ padding: 10, background: '#ffffff', borderRadius: 12, border: '1px solid var(--border-hairline)' }}>
                         <QrMatrixSvg
-                          value={`HC-9482|${userName}|${userBloodGroup}|${allergies.join(',')}|${userEmergencyContact}`}
-                          size={120}
+                          value={passportQrPayload}
+                          size={172}
                         />
                       </div>
                       <div>
-                        <h4 style={{ fontSize: 15, fontWeight: 500, margin: 0 }}>Emergency summary code</h4>
-                        <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 0', maxWidth: 240 }}>
-                          Encodes your name, blood type, allergies, and emergency phone
+                        <h4 style={{ fontSize: 15, fontWeight: 500, margin: 0 }}>Emergency summary QR</h4>
+                        <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 0', maxWidth: 260 }}>
+                          Scan with any phone camera to open your live Emergency Health Passport card
                         </p>
                       </div>
-                      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 }}>
+                        <a
+                          href={passportQrPayload}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ ...btnSecondary, textDecoration: 'none' }}
+                        >
+                          <Eye size={15} strokeWidth={1.5} />
+                          <span>Open card</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const pngUrl = await generateQrPngDataUrl(passportQrPayload, 512);
+                              downloadDataUrl('HealthCatch_Emergency_QR.png', pngUrl);
+                              toast('Saved scannable QR image');
+                            } catch {
+                              toast('Could not export QR image', 'error');
+                            }
+                          }}
+                          style={btnSecondary}
+                        >
+                          <QrCode size={15} strokeWidth={1.5} />
+                          <span>Save QR</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {

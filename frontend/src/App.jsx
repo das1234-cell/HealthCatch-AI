@@ -6,7 +6,20 @@ import {
   signInWithEmailLink,
   signOut,
 } from 'firebase/auth';
-import { Loader2, Clock, RotateCcw, LogOut, ShieldAlert } from 'lucide-react';
+import {
+  Loader2,
+  Clock,
+  RotateCcw,
+  LogOut,
+  ShieldAlert,
+  Phone,
+  Droplets,
+  AlertTriangle,
+  ShieldCheck,
+  Sun,
+  Moon,
+  ArrowLeft,
+} from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { auth } from './firebase';
 import { BrandMark, ToastHost } from './components/ui';
@@ -29,6 +42,7 @@ import {
   computeDaysRemaining,
   calculateAgeFromDob,
 } from './utils/storage';
+import { parsePassportShareToken } from './utils/qr';
 import { toast } from './utils/toast';
 
 const DashboardApp = lazy(() => import('./components/DashboardApp'));
@@ -121,6 +135,9 @@ function App() {
   const [accountLock, setAccountLock] = useState(null);
   const [isRecoveringAccount, setIsRecoveringAccount] = useState(false);
   const [isAdminView, setIsAdminView] = useState(() => isCurrentRouteAdmin());
+  const [sharedPassport, setSharedPassport] = useState(() =>
+    typeof window !== 'undefined' ? parsePassportShareToken(window.location.search) : null
+  );
   const [emailLinkNeedsEmail, setEmailLinkNeedsEmail] = useState(() => {
     if (!auth || typeof window === 'undefined') return false;
     return isSignInWithEmailLink(auth, window.location.href) && !readPendingEmailLink()?.email;
@@ -128,12 +145,15 @@ function App() {
   const [emailLinkError, setEmailLinkError] = useState('');
 
   useEffect(() => {
-    const syncAdminRoute = () => setIsAdminView(isCurrentRouteAdmin());
-    window.addEventListener('popstate', syncAdminRoute);
-    window.addEventListener('hashchange', syncAdminRoute);
+    const syncUrlViews = () => {
+      setIsAdminView(isCurrentRouteAdmin());
+      setSharedPassport(parsePassportShareToken(window.location.search));
+    };
+    window.addEventListener('popstate', syncUrlViews);
+    window.addEventListener('hashchange', syncUrlViews);
     return () => {
-      window.removeEventListener('popstate', syncAdminRoute);
-      window.removeEventListener('hashchange', syncAdminRoute);
+      window.removeEventListener('popstate', syncUrlViews);
+      window.removeEventListener('hashchange', syncUrlViews);
     };
   }, []);
 
@@ -469,6 +489,266 @@ function App() {
       }
     }
   };
+
+  if (sharedPassport) {
+    const telDigits = (sharedPassport.emergencyContact || '').replace(/[^\d+]/g, '');
+    return (
+      <>
+        <Analytics />
+        <ToastHost />
+        <div
+          style={{
+            minHeight: '100vh',
+            background: 'var(--bg-page)',
+            color: 'var(--text-primary)',
+            padding: '24px 16px 40px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <div style={{ width: '100%', maxWidth: 460 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <BrandMark size={28} />
+                <span style={{ fontSize: 15, fontWeight: 600 }}>HealthCatch AI</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleTheme(!isDarkMode)}
+                aria-label="Toggle theme"
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                {isDarkMode ? <Sun size={15} strokeWidth={1.5} /> : <Moon size={15} strokeWidth={1.5} />}
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 16,
+                padding: 24,
+                boxShadow: 'var(--shadow-float)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <span
+                  className="mono"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    fontSize: 12,
+                    fontWeight: 500,
+                  }}
+                >
+                  <ShieldCheck size={14} strokeWidth={1.6} /> Emergency Health Passport
+                </span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  #{sharedPassport.id}
+                </span>
+              </div>
+
+              <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0 }}>{sharedPassport.name}</h1>
+              <p className="mono" style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '6px 0 20px' }}>
+                {sharedPassport.age ? `Age ${sharedPassport.age}` : 'Emergency summary'}
+                {sharedPassport.dob ? ` · DOB ${sharedPassport.dob}` : ''}
+              </p>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <div
+                  style={{
+                    background: 'var(--bg-raised)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 12,
+                    padding: 14,
+                  }}
+                >
+                  <span
+                    className="mono"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <Droplets size={13} strokeWidth={1.6} /> Blood type
+                  </span>
+                  <p style={{ fontSize: 16, fontWeight: 600, color: 'var(--accent)', margin: '6px 0 0' }}>
+                    {sharedPassport.bloodGroup || 'Not set'}
+                  </p>
+                </div>
+
+                <div
+                  style={{
+                    background: 'var(--bg-raised)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 12,
+                    padding: 14,
+                  }}
+                >
+                  <span
+                    className="mono"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <Phone size={13} strokeWidth={1.6} /> Emergency contact
+                  </span>
+                  <p className="mono" style={{ fontSize: 14, fontWeight: 500, margin: '6px 0 0', wordBreak: 'break-word' }}>
+                    {sharedPassport.emergencyContact || 'Not set'}
+                  </p>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: sharedPassport.allergies.length ? 'var(--negative-soft)' : 'var(--bg-raised)',
+                  border: `1px solid ${sharedPassport.allergies.length ? 'var(--negative)' : 'var(--border-hairline)'}`,
+                  borderRadius: 12,
+                  padding: 14,
+                  marginBottom: 20,
+                }}
+              >
+                <div
+                  className="mono"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: sharedPassport.allergies.length ? 'var(--negative)' : 'var(--text-muted)',
+                    marginBottom: 8,
+                  }}
+                >
+                  <AlertTriangle size={13} strokeWidth={1.7} /> Known allergies & medical flags
+                </div>
+                {sharedPassport.allergies.length ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {sharedPassport.allergies.map((item) => (
+                      <span
+                        key={item}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          background: 'var(--bg-card)',
+                          border: '1px solid var(--border-strong)',
+                          fontSize: 13,
+                          fontWeight: 500,
+                        }}
+                      >
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>None listed</p>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {telDigits.length >= 7 && (
+                  <a
+                    href={`tel:${telDigits}`}
+                    style={{
+                      width: '100%',
+                      height: 44,
+                      borderRadius: 8,
+                      background: isDarkMode ? '#eef1ef' : 'var(--accent)',
+                      color: isDarkMode ? '#151817' : '#ffffff',
+                      fontSize: 14,
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Phone size={15} strokeWidth={1.7} />
+                    <span>Call emergency contact</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSharedPassport(null);
+                    if (typeof window !== 'undefined') {
+                      window.history.replaceState({}, '', window.location.pathname || '/');
+                    }
+                  }}
+                  style={{
+                    width: '100%',
+                    height: 40,
+                    borderRadius: 8,
+                    border: '1px solid var(--border-strong)',
+                    background: 'transparent',
+                    color: 'var(--text-secondary)',
+                    fontSize: 13,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <ArrowLeft size={14} strokeWidth={1.5} />
+                  <span>Open HealthCatch AI</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   if (isAdminView) {
     return (

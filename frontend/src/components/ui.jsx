@@ -294,26 +294,42 @@ export function FormattedText({ text }) {
   );
 }
 
-// ── Deterministic QR Matrix SVG ──────────────────────────────────────────
-export function QrMatrixSvg({ value, size = 128 }) {
-  const matrix = useMemo(() => buildQrMatrix(value || 'HC-9482'), [value]);
-  const cells = matrix.length;
+// ── Scannable ISO QR Code SVG ────────────────────────────────────────────
+export function QrMatrixSvg({ value, size = 148, margin = 3 }) {
+  const { total, pathData } = useMemo(() => {
+    const matrix = buildQrMatrix(value || 'HC-9482');
+    const cells = matrix.length;
+    const totalSize = cells + margin * 2;
+    let d = '';
+
+    for (let r = 0; r < cells; r += 1) {
+      const row = matrix[r];
+      let c = 0;
+      while (c < cells) {
+        if (row[c]) {
+          const start = c;
+          while (c < cells && row[c]) c += 1;
+          d += `M${start + margin} ${r + margin}h${c - start}v1h-${c - start}z`;
+        } else {
+          c += 1;
+        }
+      }
+    }
+
+    return { total: totalSize, pathData: d };
+  }, [value, margin]);
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox={`0 0 ${cells} ${cells}`}
+      viewBox={`0 0 ${total} ${total}`}
       role="img"
-      aria-label={`Emergency health summary matrix for ${value}`}
+      aria-label={`Scannable emergency health passport QR code for ${value}`}
       style={{ display: 'block', shapeRendering: 'crispEdges' }}
     >
-      <rect width={cells} height={cells} fill="#ffffff" />
-      {matrix.map((row, r) =>
-        row.map((bit, c) =>
-          bit ? <rect key={`${r}-${c}`} x={c} y={r} width={1} height={1} fill="#161b19" /> : null
-        )
-      )}
+      <rect width={total} height={total} fill="#ffffff" />
+      <path d={pathData} fill="#111614" />
     </svg>
   );
 }
