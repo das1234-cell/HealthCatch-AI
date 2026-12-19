@@ -122,8 +122,107 @@ textarea:focus-visible {
   to { transform: rotate(360deg); }
 }
 
+@keyframes hc-enter {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes hc-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes hc-bar-grow {
+  from { opacity: 0.45; transform: scaleY(0.1); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+
+@keyframes hc-dot-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+@keyframes hc-typing-dot {
+  0%, 80%, 100% { opacity: 0.35; transform: translate3d(0, 0, 0); }
+  40% { opacity: 1; transform: translate3d(0, -3px, 0); }
+}
+
 .hc-spin {
   animation: hc-spin 0.9s linear infinite;
+}
+
+.hc-enter {
+  animation: hc-enter 220ms var(--ease-out) both;
+}
+
+.hc-fade {
+  animation: hc-fade 160ms var(--ease-out) both;
+}
+
+.hc-pulse-dot {
+  animation: hc-dot-pulse 2.4s ease-in-out infinite;
+}
+
+.hc-typing-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: hc-typing-dot 1.1s ease-in-out infinite;
+}
+
+.hc-chart-bar {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: hc-bar-grow 320ms var(--ease-out) both;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.hc-card {
+  transition: transform 180ms var(--ease-out), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .hc-card:hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: var(--border-strong);
+  }
+  button:hover:not(:disabled),
+  a[role="button"]:hover {
+    opacity: 0.94;
+  }
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  transition:
+    transform 150ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: scale(0.982);
+}
+
+[role="dialog"] {
+  animation: hc-fade 160ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Responsive layouts */

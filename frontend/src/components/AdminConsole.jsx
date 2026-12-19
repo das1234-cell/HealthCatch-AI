@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import {
   ShieldCheck, Lock, KeyRound, Mail, RefreshCw, Search,
   RotateCcw, UserCheck, Ban, Clock, Trash2, LogOut, Sun, Moon,
-  ArrowLeft, Download, Copy, Eye, EyeOff
+  ArrowLeft, Download, Copy, Eye, EyeOff, Plus, Users
 } from 'lucide-react';
 import {
   onAuthStateChanged,
@@ -11,13 +11,16 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { auth, provider } from '../firebase';
+import { auth, provider, ensureFirebaseInitialized } from '../firebase';
 import { BrandMark, Card, GoogleIcon, InputField, SectionHeader, UserAvatar } from './ui';
 import {
   unlockAdminConsole,
   fetchAdminAccounts,
   runAdminAccountAction,
   purgeExpiredAdminAccounts,
+  fetchAdminRoster,
+  addAdminEmails,
+  removeAdminEmail,
 } from '../utils/api';
 import { downloadTextFile } from '../utils/storage';
 import { toast } from '../utils/toast';
@@ -67,6 +70,7 @@ function statusMeta(status) {
 }
 
 export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
+  const [firebaseReady, setFirebaseReady] = useState(() => Boolean(auth));
   const [firebaseUser, setFirebaseUser] = useState(() => auth?.currentUser || null);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -94,18 +98,35 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
   const [confirmPurgeUid, setConfirmPurgeUid] = useState('');
   const [busyUid, setBusyUid] = useState('');
   const [auditLog, setAuditLog] = useState([]);
+  const [adminRoster, setAdminRoster] = useState([]);
+  const [adminSchemaReady, setAdminSchemaReady] = useState(true);
+  const [newAdminEmails, setNewAdminEmails] = useState('');
+  const [newAdminNote, setNewAdminNote] = useState('');
+  const [adminRosterError, setAdminRosterError] = useState('');
+  const [isUpdatingAdmins, setIsUpdatingAdmins] = useState(false);
 
   useEffect(() => {
-    if (!auth) return undefined;
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user || null);
-      if (!user) {
-        setAdminToken('');
-        setSessionExpiresAt(0);
-        setAccounts([]);
-      }
+    let cancelled = false;
+    let unsub = () => {};
+    ensureFirebaseInitialized().then(() => {
+      if (cancelled) return;
+      setFirebaseReady(Boolean(auth));
+      if (!auth) return;
+      setFirebaseUser(auth.currentUser || null);
+      unsub = onAuthStateChanged(auth, (user) => {
+        setFirebaseUser(user || null);
+        if (!user) {
+          setAdminToken('');
+          setSessionExpiresAt(0);
+          setAccounts([]);
+          setAdminRoster([]);
+        }
+      });
     });
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -117,6 +138,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
         setAdminToken('');
         setSessionExpiresAt(0);
         setAccounts([]);
+        setAdminRoster([]);
         toast('Admin session expired — re-enter passkey to continue');
       }
     }, 1000);
@@ -129,9 +151,16 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
     setGateError('');
     try {
       const idToken = await userObj.getIdToken();
-      const data = await fetchAdminAccounts(idToken, token);
+      const [data, rosterRes] = await Promise.all([
+        fetchAdminAccounts(idToken, token),
+        fetchAdminRoster(idToken, token).catch(() => null),
+      ]);
       const list = data.accounts || [];
       setAccounts(list);
+      if (rosterRes) {
+        setAdminRoster(rosterRes.admins || []);
+        setAdminSchemaReady(rosterRes.schema_ready !== false);
+      }
       setCounts(
         data.counts || {
           total: list.length,
@@ -164,7 +193,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
     e.preventDefault();
     if (!auth) {
       setGateError(
-        'Firebase Auth is not configured (VITE_FIREBASE_API_KEY is empty in frontend/.env). Add your Firebase Web SDK keys to frontend/.env and restart Vite.'
+        'Firebase Auth is not configured on the server (add FIREBASE_WEB_API_KEY and Firebase Web SDK keys in backend/.env and restart FastAPI).'
       );
       return;
     }
@@ -196,7 +225,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
 
   const handleAdminGoogleSignIn = async () => {
     if (!auth || !provider) {
-      setGateError('Firebase Auth is not configured (VITE_FIREBASE_API_KEY is empty in frontend/.env). Add your Firebase Web SDK keys to frontend/.env and restart Vite.');
+      setGateError('Firebase Auth is not configured on the server (add Firebase Web SDK keys in backend/.env and restart FastAPI).');
       return;
     }
     setGateError('');
@@ -291,9 +320,74 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
       await loadAccounts(firebaseUser, adminToken);
       toast(`Swept ${res.purged_count || 0} expired account(s)`);
     } catch (err) {
+      setGateError(err.message || 'Sweep failed');
       toast(err.message || 'Sweep failed', 'error');
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const handleAddAdminEmails = async (e) => {
+    e.preventDefault();
+    if (!firebaseUser || !adminToken) return;
+    if (!newAdminEmails.trim()) {
+      setAdminRosterError('Enter one or more comma-separated email addresses.');
+      return;
+    }
+    setAdminRosterError('');
+    setIsUpdatingAdmins(true);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await addAdminEmails(idToken, adminToken, newAdminEmails.trim(), newAdminNote.trim());
+      setAdminRoster(res.admins || []);
+      setAdminSchemaReady(res.schema_ready !== false);
+      setNewAdminEmails('');
+      setNewAdminNote('');
+      const addedList = res.added || [];
+      const alreadyList = res.already_present || [];
+      if (addedList.length > 0) {
+        setAuditLog((prev) => [
+          {
+            id: `${Date.now()}`,
+            time: new Date().toLocaleTimeString([], { hour12: false }),
+            action: `added admin (${addedList.length})`,
+            target: addedList.join(', '),
+          },
+          ...prev.slice(0, 14),
+        ]);
+        toast(`Added ${addedList.length} admin email${addedList.length === 1 ? '' : 's'}`);
+      } else if (alreadyList.length > 0) {
+        toast('All entered email(s) are already authorized admins');
+      }
+    } catch (err) {
+      setAdminRosterError(err.message || 'Could not add admin email(s).');
+    } finally {
+      setIsUpdatingAdmins(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (targetEmail) => {
+    if (!firebaseUser || !adminToken || !targetEmail) return;
+    setAdminRosterError('');
+    setIsUpdatingAdmins(true);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await removeAdminEmail(idToken, adminToken, targetEmail);
+      setAdminRoster(res.admins || []);
+      setAuditLog((prev) => [
+        {
+          id: `${Date.now()}`,
+          time: new Date().toLocaleTimeString([], { hour12: false }),
+          action: 'removed admin',
+          target: targetEmail,
+        },
+        ...prev.slice(0, 14),
+      ]);
+      toast(`Removed ${targetEmail} from admins`);
+    } catch (err) {
+      setAdminRosterError(err.message || 'Could not remove admin.');
+    } finally {
+      setIsUpdatingAdmins(false);
     }
   };
 
@@ -468,7 +562,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
             Protected by server email allowlist verification, passkey check, and IP brute-force lockout.
           </p>
 
-          {!auth && (
+          {(!firebaseReady || !auth) && (
             <div
               style={{
                 background: 'var(--warning-soft)',
@@ -481,8 +575,10 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
                 lineHeight: 1.5,
               }}
             >
-              <strong>Firebase setup required:</strong> Add your <span className="mono">VITE_FIREBASE_*</span> keys in{' '}
-              <span className="mono">frontend/.env</span> and restart Vite so Step 1 email or Google sign-in can verify your admin identity.
+              <strong>Backend Firebase config required:</strong> Ensure Firebase Web config keys (
+              <span className="mono">FIREBASE_WEB_API_KEY</span>, <span className="mono">FIREBASE_AUTH_DOMAIN</span>,{' '}
+              <span className="mono">FIREBASE_PROJECT_ID</span>, etc.) are configured in{' '}
+              <span className="mono">backend/.env</span> and the backend API is running so Step 1 can verify your admin identity.
             </div>
           )}
 
@@ -1005,7 +1101,7 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
             )}
           </Card>
 
-          {/* Right: Selected Account Inspector + Session Audit Log */}
+          {/* Right: Selected Account Inspector + Authorized Admins + Session Audit Log */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <Card style={{ padding: 20 }}>
               {selectedAccount ? (
@@ -1210,6 +1306,178 @@ export default function AdminConsole({ isDarkMode, setIsDarkMode }) {
                   Select an account from the ledger to inspect metadata and lifecycle controls.
                 </p>
               )}
+            </Card>
+
+            <Card style={{ padding: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Users size={14} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
+                  Authorized admins
+                </span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {adminRoster.length} active
+                </span>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '0 0 12px', lineHeight: 1.45 }}>
+                Added admins sign in with their Firebase account plus the shared server passkey.
+              </p>
+
+              {!adminSchemaReady && (
+                <div
+                  style={{
+                    background: 'var(--warning-soft)',
+                    border: '1px solid var(--warning)',
+                    color: 'var(--warning)',
+                    borderRadius: 8,
+                    padding: '8px 10px',
+                    fontSize: 11.5,
+                    marginBottom: 12,
+                  }}
+                >
+                  Run updated <span className="mono">supabase/schema.sql</span> in Supabase SQL Editor to store extra admin emails.
+                </div>
+              )}
+
+              {adminRosterError && (
+                <div
+                  className="hc-enter"
+                  style={{
+                    background: 'var(--negative-soft)',
+                    border: '1px solid var(--negative)',
+                    color: 'var(--negative)',
+                    borderRadius: 8,
+                    padding: '8px 10px',
+                    fontSize: 12,
+                    marginBottom: 12,
+                  }}
+                >
+                  {adminRosterError}
+                </div>
+              )}
+
+              <form onSubmit={handleAddAdminEmails} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="text"
+                    placeholder="Add admin email(s), comma-separated"
+                    value={newAdminEmails}
+                    onChange={(e) => {
+                      setNewAdminEmails(e.target.value);
+                      if (adminRosterError) setAdminRosterError('');
+                    }}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      height: 36,
+                      borderRadius: 8,
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--input-bg)',
+                      color: 'var(--text-primary)',
+                      padding: '0 10px',
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={isUpdatingAdmins || !newAdminEmails.trim()}
+                    style={{
+                      ...actionBtnStyle,
+                      background: 'var(--accent)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                      opacity: isUpdatingAdmins || !newAdminEmails.trim() ? 0.65 : 1,
+                    }}
+                  >
+                    <Plus size={14} strokeWidth={1.6} />
+                    <span>{isUpdatingAdmins ? 'Saving...' : 'Add'}</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Role or note (optional)"
+                  value={newAdminNote}
+                  onChange={(e) => setNewAdminNote(e.target.value)}
+                  style={{
+                    width: '100%',
+                    height: 32,
+                    borderRadius: 8,
+                    border: '1px solid var(--border-hairline)',
+                    background: 'var(--input-bg)',
+                    color: 'var(--text-primary)',
+                    padding: '0 10px',
+                    fontSize: 12,
+                  }}
+                />
+              </form>
+
+              <div className="hc-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 200, overflowY: 'auto' }}>
+                {adminRoster.map((item) => {
+                  const isSelf = (firebaseUser?.email || '').toLowerCase() === item.email;
+                  return (
+                    <div
+                      key={item.email}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'var(--bg-raised)',
+                        border: '1px solid var(--border-hairline)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <p
+                          className="mono"
+                          style={{
+                            margin: 0,
+                            fontSize: 12,
+                            color: 'var(--text-primary)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.email}
+                        </p>
+                        <p style={{ margin: '2px 0 0', fontSize: 11, color: 'var(--text-muted)' }}>
+                          {item.protected ? 'Primary (.env · protected)' : item.note || (item.added_by ? `Added by ${item.added_by}` : 'Panel admin')}
+                        </p>
+                      </div>
+
+                      {item.protected ? (
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--accent)', flexShrink: 0 }}>
+                          Protected
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isUpdatingAdmins || isSelf}
+                          onClick={() => handleRemoveAdmin(item.email)}
+                          aria-label={`Remove ${item.email}`}
+                          title={isSelf ? 'Active admin session cannot be removed' : `Remove ${item.email}`}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 6,
+                            border: '1px solid var(--border-strong)',
+                            background: 'transparent',
+                            color: isSelf ? 'var(--text-muted)' : 'var(--negative)',
+                            display: 'grid',
+                            placeItems: 'center',
+                            cursor: isUpdatingAdmins || isSelf ? 'not-allowed' : 'pointer',
+                            opacity: isSelf ? 0.5 : 1,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Trash2 size={13} strokeWidth={1.5} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </Card>
 
             <Card style={{ padding: 20 }}>

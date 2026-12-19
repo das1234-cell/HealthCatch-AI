@@ -116,9 +116,93 @@ export const BLOOD_GROUP_OPTIONS = [
 
 export const INITIAL_AI_MESSAGE = {
   sender: 'bot',
-  text: 'Share symptoms, nutrition questions, or attach a lab report or prescription for plain-language review.',
-  meta: 'HealthCatch Assistant',
+  text: 'Share symptoms, nutrition questions, vitals readings, or attach a lab report for plain-language review.',
+  meta: 'General · HealthCatch Assistant',
 };
+
+export const AI_MODES = [
+  {
+    id: 'general',
+    label: 'General',
+    personaTitle: 'AI Health Assistant',
+    subtitle: 'Everyday vitals, lab reviews, medications, and preventive guidance',
+    demoSubtitle: 'General assistant (3 demo prompts · sign in for lab PDF uploads)',
+    placeholder: 'Ask about vitals, labs, medications, or wellness',
+    quickPrompts: [
+      'Explain a 118/76 mmHg reading',
+      'How to reduce afternoon fatigue',
+      'Hydration plan for 10k steps',
+      'What do elevated neutrophils mean',
+    ],
+    initialMessage: INITIAL_AI_MESSAGE,
+  },
+  {
+    id: 'symptoms',
+    label: 'Symptoms',
+    personaTitle: 'Clinical Symptom Specialist',
+    subtitle: 'Structured symptom intake, duration check, and urgent red-flag guidance',
+    demoSubtitle: 'Symptoms specialist (3 demo prompts · isolated symptom session)',
+    placeholder: 'Describe your symptoms, when they began, and severity (1–10)',
+    quickPrompts: [
+      'Fever and body ache for 2 days',
+      'Frontal headache with light sensitivity',
+      'Dry cough lasting 5 days',
+      'When should I visit urgent care?',
+    ],
+    initialMessage: {
+      sender: 'bot',
+      text: 'Clinical Symptom Specialist active. Tell me what symptoms you are noticing, when they started, their severity (1–10), and whether you have fever or pain.',
+      meta: 'Symptoms · Triage Specialist',
+    },
+  },
+  {
+    id: 'mental_health',
+    label: 'Counselor',
+    personaTitle: 'Calm Wellness Counselor',
+    subtitle: 'Supportive stress reflection, CBT reframing, anxiety grounding, and sleep wind-down',
+    demoSubtitle: 'Counselor session (3 demo prompts · private calm check-in)',
+    placeholder: 'Share what feels heavy, stressful, or hard to unwind from today',
+    quickPrompts: [
+      'Feeling overwhelmed and anxious today',
+      'Guide me through 4-7-8 breathing',
+      'My mind races before sleep',
+      'How to decompress after work stress',
+    ],
+    initialMessage: {
+      sender: 'bot',
+      text: 'Counselor space open. Take your time—share what is on your mind or causing stress today, and we can work through grounding or practical coping steps together.',
+      meta: 'Counselor · Mental Wellness',
+    },
+  },
+  {
+    id: 'nutrition',
+    label: 'Nutrition',
+    personaTitle: 'Preventive Nutrition Coach',
+    subtitle: 'Whole-food meal balance, protein planning, glycemic pacing, and hydration',
+    demoSubtitle: 'Nutrition coach (3 demo prompts · dedicated meal & hydration session)',
+    placeholder: 'Ask about meal balance, protein targets, glycemic energy, or hydration',
+    quickPrompts: [
+      'High-protein vegetarian meal plan',
+      'Balanced plate for steady afternoon energy',
+      'Healthy evening snack swaps',
+      'Daily protein & water targets for exercise',
+    ],
+    initialMessage: {
+      sender: 'bot',
+      text: 'Preventive Nutrition Coach active. Share your eating pattern, health goals, or dietary preferences so we can plan balanced meals and hydration targets.',
+      meta: 'Nutrition · Diet & Metabolism Coach',
+    },
+  },
+];
+
+export const AI_MODE_CONFIG = Object.fromEntries(AI_MODES.map((m) => [m.id, m]));
+
+export function createInitialModeThreads() {
+  return AI_MODES.reduce((acc, m) => {
+    acc[m.id] = [{ ...m.initialMessage }];
+    return acc;
+  }, {});
+}
 
 export const EMERGENCY_HOTLINES = [
   { country: 'National Emergency (India)', num: '112', desc: 'Police, fire, and medical dispatch' },

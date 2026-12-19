@@ -32,3 +32,13 @@ alter table public.hc_accounts
   add column if not exists blood_group text not null default '';
 
 alter table public.hc_accounts enable row level security;
+
+create table if not exists public.hc_admins (
+  email text primary key,
+  added_by text not null default '',
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.hc_admins enable row level security;

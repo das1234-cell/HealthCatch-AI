@@ -24,14 +24,22 @@ import requests
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
 
-# Load local .env files if present without overwriting non-empty platform env vars
+# Load local .env files from backend/.env without overwriting non-empty platform env vars
 _existing_key = os.getenv("GEMINI_API_KEY", "").strip()
 load_dotenv(dotenv_path=os.path.join(BASE_DIR, ".env"), override=not bool(_existing_key))
 load_dotenv(dotenv_path=os.path.join(ROOT_DIR, ".env"), override=False)
-load_dotenv(dotenv_path=os.path.join(ROOT_DIR, "frontend", ".env"), override=False)
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip().strip('"').strip("'")
-GEMINI_MODEL_OVERRIDE = os.getenv("GEMINI_MODEL", "").strip().strip('"').strip("'")
+
+def _clean_env(*names: str, default: str = "") -> str:
+    for name in names:
+        raw = os.getenv(name, "").strip().strip('"').strip("'")
+        if raw:
+            return raw
+    return default
+
+
+GEMINI_API_KEY = _clean_env("GEMINI_API_KEY")
+GEMINI_MODEL_OVERRIDE = _clean_env("GEMINI_MODEL")
 
 OTP_SECRET = (
     os.getenv("OTP_SECRET", "").strip()
@@ -54,11 +62,20 @@ SUPABASE_SERVICE_ROLE_KEY = (
     os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     or os.getenv("SUPABASE_SECRET_KEY", "").strip()
 ).strip('"').strip("'")
-FIREBASE_WEB_API_KEY = (
-    os.getenv("FIREBASE_WEB_API_KEY", "").strip()
-    or os.getenv("FIREBASE_API_KEY", "").strip()
-    or os.getenv("VITE_FIREBASE_API_KEY", "").strip()
-).strip('"').strip("'")
+FIREBASE_WEB_API_KEY = _clean_env("FIREBASE_WEB_API_KEY", "FIREBASE_API_KEY", "VITE_FIREBASE_API_KEY")
+FIREBASE_AUTH_DOMAIN = (
+    _clean_env("FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_AUTH_DOMAIN")
+    .replace("https://", "")
+    .replace("http://", "")
+    .split("/")[0]
+)
+FIREBASE_PROJECT_ID = _clean_env("FIREBASE_PROJECT_ID", "VITE_FIREBASE_PROJECT_ID")
+FIREBASE_STORAGE_BUCKET = _clean_env("FIREBASE_STORAGE_BUCKET", "VITE_FIREBASE_STORAGE_BUCKET")
+FIREBASE_MESSAGING_SENDER_ID = _clean_env("FIREBASE_MESSAGING_SENDER_ID", "VITE_FIREBASE_MESSAGING_SENDER_ID")
+FIREBASE_APP_ID = _clean_env("FIREBASE_APP_ID", "VITE_FIREBASE_APP_ID")
+FIREBASE_MEASUREMENT_ID = _clean_env("FIREBASE_MEASUREMENT_ID", "VITE_FIREBASE_MEASUREMENT_ID")
+_raw_admin_path = _clean_env("ADMIN_PATH", "VITE_ADMIN_PATH", default="/__hc-ops-vault")
+ADMIN_ROUTE_PATH = (_raw_admin_path if _raw_admin_path.startswith("/") else f"/{_raw_admin_path}").rstrip("/") or "/__hc-ops-vault"
 ADMIN_EMAILS = {
     e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()
 }
@@ -133,6 +150,38 @@ async def security_headers_middleware(request: Request, call_next):
 RATE_LIMIT_WINDOW_SECONDS = 60
 MAX_REQUESTS_PER_WINDOW = 60
 client_requests = defaultdict(list)
+
+# ── Demo / Unauthenticated AI & Triage Quotas ────────────────────────────
+DEMO_QUOTA_WINDOW_SECONDS = 3600
+DEMO_CHAT_LIMIT = 3
+DEMO_TRIAGE_LIMIT = 2
+demo_chat_requests = defaultdict(list)
+demo_triage_requests = defaultdict(list)
+
+
+def _consume_demo_quota(bucket: defaultdict, client_ip: str, limit: int, limit_message: str) -> int:
+    """Enforces per-IP hourly quota for unauthenticated/demo callers and returns remaining uses."""
+    now = time.time()
+    if len(bucket) > 2000:
+        bucket.clear()
+    recent = [ts for ts in bucket[client_ip] if now - ts < DEMO_QUOTA_WINDOW_SECONDS]
+    if len(recent) >= limit:
+        bucket[client_ip] = recent
+        raise HTTPException(status_code=429, detail=limit_message)
+    recent.append(now)
+    bucket[client_ip] = recent
+    return max(0, limit - len(recent))
+
+
+async def _optional_firebase_user(request: Request) -> Optional[dict]:
+    """Returns verified Firebase user if Authorization Bearer token is present, otherwise None."""
+    auth_header = request.headers.get("authorization", "").strip()
+    if not auth_header.lower().startswith("bearer "):
+        return None
+    id_token = auth_header[7:].strip()
+    if not id_token or not FIREBASE_WEB_API_KEY:
+        return None
+    return await asyncio.to_thread(_verify_firebase_token_sync, id_token)
 
 
 @app.middleware("http")
@@ -222,40 +271,50 @@ def generate_offline_fallback_response(message: str, mode: str = "general") -> s
                 "Professional responders and counselors are available 24/7."
             )
 
-    if mode == "mental_health" or any(k in msg_lower for k in ["anxiety", "anxious", "panic", "stress", "overwhelmed", "scared"]):
+    clean_mode = (mode or "general").strip().lower()
+
+    if clean_mode == "mental_health" or (
+        clean_mode == "general"
+        and any(k in msg_lower for k in ["anxiety", "anxious", "panic", "stress", "overwhelmed", "scared"])
+    ):
         return (
-            "That sounds heavy to carry right now. Try pacing your breath for a minute to steady your nervous system:\n\n"
-            "4-7-8 Breathing Exercise\n"
+            "I hear you, and it makes complete sense to take a steady pause right now.\n\n"
+            "Try 4-7-8 Grounding Breath:\n"
             "1. Inhale quietly through your nose for 4 seconds.\n"
             "2. Hold gently for 7 seconds.\n"
             "3. Exhale slowly through your mouth for 8 seconds.\n"
-            "4. Repeat for 3 to 4 cycles.\n\n"
-            "If you want to talk through what brought this on today, share as much or as little as feels comfortable."
+            "4. Repeat for 3 to 4 unhurried cycles.\n\n"
+            "If you want to talk through what is feeling heaviest today, we can break it down one small piece at a time."
         )
 
-    if mode == "symptoms" or any(k in msg_lower for k in ["headache", "fever", "cold", "flu", "cough", "throat", "pain"]):
+    if clean_mode == "symptoms" or (
+        clean_mode == "general"
+        and any(k in msg_lower for k in ["headache", "fever", "cold", "flu", "cough", "throat", "pain"])
+    ):
         return (
-            "Thank you for noting these symptoms. Helpful first steps while you monitor how things progress:\n\n"
-            "- Hydration: Sip water, broth, or electrolyte solutions regularly.\n"
-            "- Rest: Prioritize uninterrupted sleep and avoid strenuous exertion.\n"
-            "- Tracking: Note your temperature and whether symptoms ease or worsen over 48 hours.\n\n"
-            "Clinical notice: Use over-the-counter medications only per label directions or a clinician's advice. "
-            "Seek prompt medical care if a fever rises above 39°C (102°F), lasts more than 3 days, or brings neck stiffness, confusion, or shortness of breath."
+            "Thank you for describing what you are experiencing. While a clinician is needed for a formal diagnosis, here is a structured way to assess this right now:\n\n"
+            "- Track onset & severity: Note when symptoms started, pain or discomfort level (1–10), and any fever readings.\n"
+            "- Supportive care: Maintain steady fluids (water, broth, or oral electrolytes) and restful recovery.\n"
+            "- Questions for a doctor: Ask whether symptom duration, fever pattern, or exam findings suggest viral vs. treatable causes.\n\n"
+            "Red-flag warning: Seek urgent evaluation for high fever above 39°C (102°F), symptoms lasting over 3–5 days, severe chest/head pain, stiff neck, or trouble breathing."
         )
 
-    if mode == "nutrition" or any(k in msg_lower for k in ["diet", "food", "nutrition", "protein", "weight", "calories", "meal"]):
+    if clean_mode == "nutrition" or (
+        clean_mode == "general"
+        and any(k in msg_lower for k in ["diet", "food", "nutrition", "protein", "weight", "calories", "meal"])
+    ):
         return (
-            "Steady nutrition supports daily energy, recovery, and metabolic balance:\n\n"
-            "- Plate balance: Fill half your plate with non-starchy vegetables, one quarter with lean protein, and one quarter with whole-food complex carbohydrates.\n"
-            "- Daily hydration: Target roughly 30 to 35 ml of fluids per kg of body weight.\n"
-            "- Protein baseline: Roughly 1.2 to 1.6 g per kg of body weight supports recovery for active adults.\n\n"
-            "Share your specific goal or dietary restrictions to narrow this down further."
+            "Let us build a practical nutrition approach around balanced meals and steady energy:\n\n"
+            "- Plate structure: Fill half your plate with high-fiber vegetables, one quarter with lean or plant protein, and one quarter with whole-food complex carbs.\n"
+            "- Daily hydration: Aim for ~30 to 35 ml of fluids per kg of body weight across the day.\n"
+            "- Protein pacing: Target roughly 20–30 g of protein per main meal (or 1.2–1.6 g/kg/day if active) to support recovery and satiety.\n\n"
+            "Tell me your dietary preferences (veg, non-veg, vegan) or fitness goal so I can tailor meal examples."
         )
 
     return (
         f"Received your note: \"{message[:100]}\".\n\n"
-        "You can switch between General, Symptoms, Counselor, and Nutrition modes above, or attach a lab report or prescription image for review. "
-        "Note: Live Gemini model responses require GEMINI_API_KEY to be configured on the server; built-in guidance is active."
+        "For Everyday Wellness guidance: steady hydration, balanced fiber/protein meals, consistent sleep hours, and tracking key vitals help build a clear health baseline. "
+        "Note: Live Gemini model responses require GEMINI_API_KEY configured on the server; built-in clinical guidance is active."
     )
 
 
@@ -276,12 +335,35 @@ async def health_check():
         "api_key_configured": bool(GEMINI_API_KEY),
         "otp_email_configured": bool(RESEND_API_KEY or (SMTP_HOST and SMTP_USER and SMTP_PASS)),
         "supabase_configured": bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY),
+        "firebase_client_configured": bool(FIREBASE_WEB_API_KEY and FIREBASE_AUTH_DOMAIN and FIREBASE_PROJECT_ID),
         "admin_configured": bool(ADMIN_EMAILS and ADMIN_PASSKEY),
         "primary_model": MODELS_TO_TRY[0] if GEMINI_API_KEY else "offline-clinical-advisor",
         "models_available": [*MODELS_TO_TRY, "offline-clinical-advisor"],
         "rate_limiter_active": True,
         "timestamp": time.time(),
     }
+
+
+@app.get("/api/client-config")
+@app.get("/client-config")
+async def get_public_client_config():
+    """Returns non-secret Firebase Web SDK client configuration stored in backend env."""
+    firebase_cfg = {
+        "apiKey": FIREBASE_WEB_API_KEY,
+        "authDomain": FIREBASE_AUTH_DOMAIN,
+        "projectId": FIREBASE_PROJECT_ID,
+        "storageBucket": FIREBASE_STORAGE_BUCKET,
+        "messagingSenderId": FIREBASE_MESSAGING_SENDER_ID,
+        "appId": FIREBASE_APP_ID,
+        "measurementId": FIREBASE_MEASUREMENT_ID,
+    }
+    return JSONResponse(
+        content={
+            "configured": bool(FIREBASE_WEB_API_KEY and FIREBASE_PROJECT_ID),
+            "firebase": firebase_cfg if FIREBASE_WEB_API_KEY else None,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/emergency-hotlines")
@@ -295,6 +377,7 @@ async def get_emergency_hotlines():
 @app.post("/api/symptom-triage")
 @app.post("/symptom-triage")
 async def triage_symptoms(
+    request: Request,
     symptom_description: str = Form(...),
     duration_days: int = Form(1),
     severity_1_to_10: int = Form(5),
@@ -324,6 +407,17 @@ async def triage_symptoms(
             "home_care_suitable": False,
         }
 
+    caller = await _optional_firebase_user(request)
+    demo_meta = {}
+    if not caller:
+        rem = _consume_demo_quota(
+            demo_triage_requests,
+            _client_ip(request),
+            DEMO_TRIAGE_LIMIT,
+            f"Demo symptom triage limit reached ({DEMO_TRIAGE_LIMIT} checks). Sign in or create a free account to continue.",
+        )
+        demo_meta = {"demo_mode": True, "demo_remaining": rem}
+
     if severity_1_to_10 >= 7 or (has_fever and duration_days >= 3):
         return {
             "tier": "URGENT_CARE",
@@ -331,6 +425,7 @@ async def triage_symptoms(
             "risk_score": 7,
             "recommendation": "Schedule an urgent consultation with a clinic or telehealth clinician for a full evaluation.",
             "home_care_suitable": False,
+            **demo_meta,
         }
 
     if duration_days >= 5 or severity_1_to_10 >= 5:
@@ -340,6 +435,7 @@ async def triage_symptoms(
             "risk_score": 4,
             "recommendation": "Book a routine appointment with your general physician to review persistent symptoms.",
             "home_care_suitable": True,
+            **demo_meta,
         }
 
     return {
@@ -348,6 +444,7 @@ async def triage_symptoms(
         "risk_score": 2,
         "recommendation": "Maintain hydration, rest, and symptom tracking. Seek medical care if symptoms worsen or persist beyond 72 hours.",
         "home_care_suitable": True,
+        **demo_meta,
     }
 
 
@@ -429,13 +526,15 @@ def _resolve_mime_type(file: UploadFile) -> str:
 @app.post("/api/chat")
 @app.post("/chat")
 async def chat_with_agent(
+    request: Request,
     message: str = Form(""),
     mode: str = Form("general"),
+    history: str = Form("[]"),
     file: Optional[UploadFile] = File(None),
 ):
     """
     Multimodal health chat endpoint powered by Gemini models with built-in clinical fallback.
-    Supports general guidance, symptom context, mental health support, and nutrition coaching.
+    Unauthenticated/demo requests are capped and restricted from lab/image file uploads.
     """
     clean_message = message.strip()[:8000] if message else ""
 
@@ -455,6 +554,26 @@ async def chat_with_agent(
                 "source": "safety-triage",
             }
 
+    caller = await _optional_firebase_user(request)
+    is_demo_caller = caller is None
+    has_attachment = bool(file and hasattr(file, "filename") and file.filename)
+
+    if is_demo_caller and has_attachment:
+        raise HTTPException(
+            status_code=403,
+            detail="Lab PDF and prescription image uploads require a signed-in account. Sign in or create a free account to analyze files.",
+        )
+
+    demo_meta = {}
+    if is_demo_caller:
+        rem = _consume_demo_quota(
+            demo_chat_requests,
+            _client_ip(request),
+            DEMO_CHAT_LIMIT,
+            f"Demo AI limit reached ({DEMO_CHAT_LIMIT} free messages). Sign in or create a free account for unlimited AI chat.",
+        )
+        demo_meta = {"demo_mode": True, "demo_remaining": rem}
+
     if not GEMINI_API_KEY:
         fallback_reply = generate_offline_fallback_response(clean_message, mode=mode)
         return {
@@ -462,33 +581,37 @@ async def chat_with_agent(
             "model": "offline-clinical-advisor",
             "source": "fallback",
             "notice": "Gemini API key not configured; built-in clinical guidance is active.",
+            **demo_meta,
         }
 
     try:
         system_prompts = {
             "mental_health": (
-                "You are an empathetic, clinically grounded mental wellness assistant for HealthCatch AI. "
-                "Acknowledge the user's experience calmly, offer practical cognitive-behavioral or breathing techniques, "
-                "and remind them clearly that you are an AI assistant, not a licensed therapist. Keep formatting clean plain text without excessive markdown."
+                "You are Calm Wellness Counselor, an empathetic, emotionally attuned mental wellness companion inside HealthCatch AI. "
+                "Adopt a warm, gentle, unhurried counseling voice: validate feelings first without jumping straight into dry medical bullet lists, "
+                "ask 1 supportive reflective question, suggest a practical grounding, CBT reframing, or breathing step when helpful, "
+                "and remind users gently that you are a supportive AI companion rather than a licensed therapist."
             ),
             "symptoms": (
-                "You are a clinical triage information assistant for HealthCatch AI. "
-                "Explain medical terms plainly, outline common possibilities without diagnosing, suggest specific questions to ask a doctor, "
-                "and clearly note red-flag signs that warrant urgent evaluation."
+                "You are Clinical Symptom Specialist inside HealthCatch AI. "
+                "Adopt a focused, structured clinical triage persona: organize every reply with (1) brief clarification questions "
+                "(onset, duration, severity, associated signs) if incomplete, (2) common non-diagnostic possibilities in plain language, "
+                "(3) safe self-care notes and specific questions to ask a doctor, and (4) clear urgent care red-flag signs."
             ),
             "nutrition": (
-                "You are a preventive nutrition coach for HealthCatch AI. "
-                "Provide practical, whole-food dietary guidance, hydration targets, and balanced habits. "
-                "Avoid extreme diets or unproven supplements."
+                "You are Preventive Nutrition Coach inside HealthCatch AI. "
+                "Adopt an encouraging, practical dietitian-coach persona focused on whole-food meals, protein/fiber balance, glycemic stability, "
+                "realistic snack swaps, and daily hydration targets tailored to lifestyle. Keep plans actionable with concrete food portions, and avoid extreme fads."
             ),
             "general": (
-                "You are a knowledgeable, calm health assistant for HealthCatch AI. "
-                "Keep responses clear, structured, and concise. When reviewing an attached lab report or prescription, "
-                "explain terms in plain language and advise confirming changes with the prescribing clinician."
+                "You are HealthCatch AI General Health Assistant. "
+                "Adopt a clear, calm holistic wellness educator persona for vitals, sleep, preventive routines, medications, and plain-language lab report review. "
+                "Advise confirming any medication or treatment adjustments with a licensed clinician."
             ),
         }
 
-        system_instruction = system_prompts.get(mode, system_prompts["general"])
+        clean_mode = (mode or "general").strip().lower()
+        system_instruction = system_prompts.get(clean_mode, system_prompts["general"])
         parts = [{"text": clean_message if clean_message else "Please review and explain the attached medical file."}]
 
         if file and hasattr(file, "filename") and file.filename:
@@ -513,13 +636,29 @@ async def chat_with_agent(
             base64_data = base64.b64encode(file_bytes).decode("utf-8")
             parts.append({"inline_data": {"mime_type": mime_type, "data": base64_data}})
 
+        contents = []
+        try:
+            parsed_history = json.loads(history or "[]")
+            if isinstance(parsed_history, list):
+                for turn in parsed_history[-8:]:
+                    if not isinstance(turn, dict):
+                        continue
+                    role = "user" if turn.get("role") == "user" else "model"
+                    text = str(turn.get("text") or "").strip()[:1200]
+                    if text:
+                        contents.append({"role": role, "parts": [{"text": text}]})
+        except Exception:
+            pass
+
+        contents.append({"role": "user", "parts": parts})
+
         payload = {
             "system_instruction": {"parts": [{"text": system_instruction}]},
-            "contents": [{"role": "user", "parts": parts}],
+            "contents": contents,
             "generationConfig": {
                 "temperature": 0.6,
                 "topP": 0.95,
-                "maxOutputTokens": 1024,
+                "maxOutputTokens": 450 if is_demo_caller else 1024,
             },
         }
 
@@ -551,7 +690,7 @@ async def chat_with_agent(
                     reply_parts = candidates[0]["content"]["parts"]
                     reply = "".join(p.get("text", "") for p in reply_parts if isinstance(p, dict)).strip()
                     if reply:
-                        return {"reply": reply, "model": model_id, "source": "gemini"}
+                        return {"reply": reply, "model": model_id, "source": "gemini", **demo_meta}
                 except (KeyError, IndexError, TypeError):
                     finish_reason = candidates[0].get("finishReason", "unknown")
                     last_error = f"finishReason: {finish_reason}"
@@ -568,6 +707,7 @@ async def chat_with_agent(
             "source": "fallback",
             "notice": "Gemini API unavailable; built-in clinical guidance served.",
             "error_detail": str(last_error) if last_error else None,
+            **demo_meta,
         }
 
     except Exception as exc:
@@ -578,6 +718,7 @@ async def chat_with_agent(
             "source": "fallback",
             "notice": "Temporary server issue; built-in clinical guidance served.",
             "error_detail": str(exc),
+            **demo_meta,
         }
 
 
@@ -1419,7 +1560,7 @@ def _supabase_request(
         if "PGRST205" in err_text or "Could not find the table" in err_text:
             raise HTTPException(
                 status_code=503,
-                detail="Supabase table hc_accounts not found. Run supabase/schema.sql in the Supabase SQL Editor.",
+                detail="Required Supabase table not found. Run supabase/schema.sql in the Supabase SQL Editor.",
             )
         raise HTTPException(status_code=502, detail=f"Supabase request error ({resp.status_code}): {err_text}")
 
@@ -1714,10 +1855,69 @@ def _record_admin_failure(client_ip: str):
     admin_failed_unlocks[client_ip] = recent
 
 
+def _is_authorized_admin_email_sync(email_norm: str) -> bool:
+    if not email_norm:
+        return False
+    if email_norm in ADMIN_EMAILS:
+        return True
+    if not _supabase_configured():
+        return False
+    try:
+        rows = _supabase_request("GET", f"hc_admins?email=eq.{quote(email_norm)}&limit=1")
+        return bool(isinstance(rows, list) and rows)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            return False
+        raise
+
+
+def _fetch_admin_roster_sync() -> tuple[list[dict], bool]:
+    """Returns merged (bootstrap env + panel-managed) admin emails and whether hc_admins exists."""
+    roster_map: dict[str, dict] = {}
+    for env_email in sorted(ADMIN_EMAILS):
+        roster_map[env_email] = {
+            "email": env_email,
+            "source": "env",
+            "protected": True,
+            "added_by": "Server environment",
+            "note": "Primary bootstrap admin",
+            "created_at": None,
+        }
+
+    schema_ready = True
+    if _supabase_configured():
+        try:
+            rows = _supabase_request("GET", "hc_admins?order=created_at.asc&limit=200") or []
+            for row in rows:
+                em = (row.get("email") or "").strip().lower()
+                if not em:
+                    continue
+                if em in roster_map:
+                    continue
+                roster_map[em] = {
+                    "email": em,
+                    "source": "panel",
+                    "protected": False,
+                    "added_by": row.get("added_by", ""),
+                    "note": row.get("note", ""),
+                    "created_at": row.get("created_at"),
+                }
+        except HTTPException as exc:
+            if exc.status_code == 503 and "hc_admins" not in exc.detail and "not found" in exc.detail.lower():
+                schema_ready = False
+            elif exc.status_code == 503 and "schema.sql" in exc.detail:
+                schema_ready = False
+            else:
+                raise
+
+    return list(roster_map.values()), schema_ready
+
+
 async def _require_admin_session(request: Request) -> dict:
     _require_admin_config()
     caller = await _require_firebase_user(request)
-    if not caller["email"] or caller["email"] not in ADMIN_EMAILS:
+    is_admin = await asyncio.to_thread(_is_authorized_admin_email_sync, caller["email"])
+    if not is_admin:
         raise HTTPException(status_code=403, detail="Access denied.")
 
     admin_token = request.headers.get("x-admin-session", "").strip()
@@ -1731,6 +1931,27 @@ async def _require_admin_session(request: Request) -> dict:
     ):
         raise HTTPException(status_code=403, detail="Admin session missing or expired.")
     return caller
+
+
+@app.post("/api/admin/route-match")
+@app.post("/admin/route-match")
+async def match_admin_route(request: Request):
+    """Checks whether a requested client path matches server ADMIN_PATH without exposing the secret path."""
+    path_val = ""
+    hash_val = ""
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            path_val = str(body.get("path") or "")
+            hash_val = str(body.get("hash") or "")
+    except Exception:
+        pass
+    norm_path = (path_val.strip().rstrip("/") or "/")
+    norm_hash = hash_val.strip().rstrip("/")
+    matched = hmac.compare_digest(norm_path, ADMIN_ROUTE_PATH) or hmac.compare_digest(
+        norm_hash, f"#{ADMIN_ROUTE_PATH}"
+    )
+    return JSONResponse(content={"matched": bool(matched)}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/admin/unlock")
@@ -1751,7 +1972,8 @@ async def unlock_admin_console(
         raise HTTPException(status_code=429, detail="Too many failed unlock attempts. Try again in 15 minutes.")
 
     caller = await _require_firebase_user(request)
-    if not caller["email"] or caller["email"] not in ADMIN_EMAILS:
+    is_admin = await asyncio.to_thread(_is_authorized_admin_email_sync, caller["email"])
+    if not is_admin:
         _record_admin_failure(ip)
         raise HTTPException(status_code=403, detail="Access denied.")
 
@@ -1857,6 +2079,106 @@ async def admin_account_action(
     return await asyncio.to_thread(_apply)
 
 
+@app.get("/api/admin/admins")
+@app.get("/admin/admins")
+async def admin_list_admins(request: Request):
+    """Lists all authorized admin emails (protected env bootstrap + panel-managed)."""
+    await _require_admin_session(request)
+    admins, schema_ready = await asyncio.to_thread(_fetch_admin_roster_sync)
+    return {"admins": admins, "schema_ready": schema_ready}
+
+
+@app.post("/api/admin/admins")
+@app.post("/admin/admins")
+async def admin_add_admins(
+    request: Request,
+    emails: str = Form(...),
+    note: str = Form(""),
+):
+    """Adds one or more (comma/whitespace separated) admin emails into Supabase hc_admins."""
+    admin = await _require_admin_session(request)
+    raw_tokens = [tok.strip().lower() for tok in re.split(r"[\s,;]+", emails or "") if tok.strip()]
+    unique_emails = list(dict.fromkeys(raw_tokens))
+    if not unique_emails:
+        raise HTTPException(status_code=400, detail="Enter at least one valid email address.")
+    if len(unique_emails) > 25:
+        raise HTTPException(status_code=400, detail="Add up to 25 admin emails per request.")
+
+    for em in unique_emails:
+        blocked, _, _, _ = _fast_email_screen(em)
+        if blocked:
+            raise HTTPException(status_code=400, detail=f"Rejected '{em}': {blocked['reason']}")
+
+    def _save():
+        existing_rows, schema_ready = _fetch_admin_roster_sync()
+        if not schema_ready:
+            raise HTTPException(
+                status_code=503,
+                detail="Supabase table hc_admins is missing. Run the latest supabase/schema.sql in your Supabase SQL Editor first.",
+            )
+        existing_set = {item["email"] for item in existing_rows}
+        now_iso = _now_utc().isoformat()
+        clean_note = (note or "").strip()[:160]
+
+        to_insert = []
+        already_present = []
+        for em in unique_emails:
+            if em in existing_set:
+                already_present.append(em)
+            else:
+                to_insert.append({
+                    "email": em,
+                    "added_by": admin["email"],
+                    "note": clean_note,
+                    "updated_at": now_iso,
+                })
+
+        if to_insert:
+            _supabase_request(
+                "POST",
+                "hc_admins?on_conflict=email",
+                json_body=to_insert,
+                prefer="resolution=merge-duplicates,return=representation",
+            )
+
+        updated_roster, ready_after = _fetch_admin_roster_sync()
+        return {
+            "added": [row["email"] for row in to_insert],
+            "already_present": already_present,
+            "admins": updated_roster,
+            "schema_ready": ready_after,
+        }
+
+    return await asyncio.to_thread(_save)
+
+
+@app.post("/api/admin/admins/remove")
+@app.post("/admin/admins/remove")
+async def admin_remove_admin(
+    request: Request,
+    email: str = Form(...),
+):
+    """Removes a panel-added admin email while protecting primary .env ADMIN_EMAILS."""
+    admin = await _require_admin_session(request)
+    clean_email = (email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Valid admin email is required.")
+    if clean_email in ADMIN_EMAILS:
+        raise HTTPException(
+            status_code=400,
+            detail="Primary .env ADMIN_EMAILS are protected and must be changed in server environment variables.",
+        )
+    if clean_email == admin["email"]:
+        raise HTTPException(status_code=400, detail="Cannot remove the currently active admin account.")
+
+    def _remove():
+        _supabase_request("DELETE", f"hc_admins?email=eq.{quote(clean_email)}")
+        updated_roster, ready_after = _fetch_admin_roster_sync()
+        return {"removed": clean_email, "admins": updated_roster, "schema_ready": ready_after}
+
+    return await asyncio.to_thread(_remove)
+
+
 @app.post("/api/admin/purge-expired")
 @app.post("/admin/purge-expired")
 async def admin_purge_expired(request: Request):
@@ -1877,3 +2199,332 @@ async def cron_purge_expired_accounts(request: Request):
         raise HTTPException(status_code=403, detail="Forbidden.")
     count = await asyncio.to_thread(_sweep_expired_deletions_sync)
     return {"ok": True, "purged_count": count}
+
+
+# ── Lab Report OCR Extraction (Gemini Multimodal) ────────────────────────
+_LAB_MARKER_IDS = {
+    "glucose_fasting": ("Fasting Glucose", "mg/dL"),
+    "hba1c": ("HbA1c", "%"),
+    "total_cholesterol": ("Total Cholesterol", "mg/dL"),
+    "ldl": ("LDL Cholesterol", "mg/dL"),
+    "hdl": ("HDL Cholesterol", "mg/dL"),
+    "tsh": ("TSH", "mIU/L"),
+    "hemoglobin": ("Hemoglobin", "g/dL"),
+    "wbc": ("WBC Count", "10^3/µL"),
+    "vitamin_d": ("Vitamin D (25-OH)", "ng/mL"),
+}
+
+
+@app.post("/api/labs/extract")
+@app.post("/labs/extract")
+async def extract_lab_report(
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """Extracts structured lab markers from an uploaded report PDF or image via Gemini."""
+    await _require_firebase_user(request)
+    if not file or not file.filename:
+        raise HTTPException(status_code=400, detail="Attach a lab report PDF or image file.")
+
+    allowed_mimes = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+    mime_type = _resolve_mime_type(file)
+    if mime_type not in allowed_mimes:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Upload a JPG, PNG, WebP, GIF, or PDF.")
+
+    file_bytes = await file.read()
+    if len(file_bytes) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Uploaded lab report exceeds the 4 MB limit.")
+
+    if not GEMINI_API_KEY:
+        return {
+            "extracted": [],
+            "source": "unavailable",
+            "notice": "Gemini API key is not configured on the server. Enter values manually below.",
+        }
+
+    prompt = (
+        "Extract numeric clinical lab test values from the attached lab report. "
+        "Only map clearly visible results to these exact marker keys: "
+        f"{', '.join(_LAB_MARKER_IDS.keys())}. "
+        "Return strict JSON only: "
+        '{"report_date":"YYYY-MM-DD or empty","readings":[{"marker":"key","value":number,"unit":"string"}]}. '
+        "If no markers are clearly readable, return {\"report_date\":\"\",\"readings\":[]}."
+    )
+    payload = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"text": prompt},
+                {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(file_bytes).decode("utf-8")}},
+            ],
+        }],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 512,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    last_error = None
+    for model_id in MODELS_TO_TRY[:4]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+        try:
+            resp = await asyncio.to_thread(
+                requests.post,
+                url,
+                headers={"Content-Type": "application/json"},
+                params={"key": GEMINI_API_KEY},
+                json=payload,
+                timeout=12,
+            )
+            if resp.status_code >= 400:
+                last_error = f"HTTP {resp.status_code}"
+                continue
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                continue
+            parts = candidates[0].get("content", {}).get("parts") or []
+            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+            parsed = _parse_ai_json(raw_text)
+            if not parsed:
+                continue
+            report_date = str(parsed.get("report_date") or "").strip()[:10]
+            cleaned = []
+            for item in (parsed.get("readings") or []):
+                if not isinstance(item, dict):
+                    continue
+                marker = str(item.get("marker") or "").strip().lower()
+                if marker not in _LAB_MARKER_IDS:
+                    continue
+                try:
+                    val = float(item.get("value"))
+                except (TypeError, ValueError):
+                    continue
+                if not (0 <= val <= 100000):
+                    continue
+                label, default_unit = _LAB_MARKER_IDS[marker]
+                cleaned.append({
+                    "marker": marker,
+                    "label": label,
+                    "value": round(val, 2),
+                    "unit": str(item.get("unit") or default_unit).strip()[:20],
+                    "date": report_date or _now_utc().strftime("%Y-%m-%d"),
+                })
+            return {
+                "extracted": cleaned,
+                "report_date": report_date,
+                "source": model_id,
+                "disclaimer": "Always verify extracted values against the original lab PDF and review abnormalities with a clinician.",
+            }
+        except Exception as exc:
+            last_error = str(exc)
+            continue
+
+    return {
+        "extracted": [],
+        "source": "fallback",
+        "notice": f"Could not extract markers automatically ({last_error or 'parser unavailable'}). Enter values manually below.",
+    }
+
+
+# ── Secure Time-Limited Vault Document Sharing ───────────────────────────
+VAULT_SHARE_REGISTRY: dict[str, dict] = {}
+VAULT_SHARE_MAX_ENTRIES = 1000
+VAULT_SHARE_TTL_OPTIONS = {
+    "1h": 3600,
+    "24h": 86400,
+    "7d": 7 * 86400,
+}
+
+
+def _hash_share_pin(share_id: str, pin: str) -> str:
+    return hmac.new(
+        OTP_SECRET.encode("utf-8"),
+        f"hc-share:{share_id}:{pin}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+@app.post("/api/vault/share")
+@app.post("/vault/share")
+async def create_vault_share(
+    request: Request,
+    doc_name: str = Form(...),
+    doc_category: str = Form("Record"),
+    doc_date: str = Form(""),
+    doc_size: str = Form(""),
+    doc_summary: str = Form(""),
+    doc_content: str = Form(""),
+    ttl: str = Form("24h"),
+    pin: str = Form(""),
+    recipient_label: str = Form(""),
+):
+    """Creates an HMAC-signed, expiring, optionally PIN-protected vault share link."""
+    caller = await _require_firebase_user(request)
+    clean_name = doc_name.strip()[:120]
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Document name is required.")
+
+    clean_pin = pin.strip()
+    if clean_pin and not (4 <= len(clean_pin) <= 8 and clean_pin.isdigit()):
+        raise HTTPException(status_code=400, detail="PIN must be 4 to 8 numeric digits (or leave empty).")
+
+    ttl_key = ttl.strip().lower()
+    ttl_seconds = VAULT_SHARE_TTL_OPTIONS.get(ttl_key, 86400)
+    share_id = secrets.token_hex(6)
+    now_ts = int(time.time())
+    expires_at_ts = now_ts + ttl_seconds
+    expires_iso = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc).isoformat()
+
+    token_payload = {
+        "sid": share_id,
+        "owner": caller["uid"],
+        "owner_name": (caller["display_name"] or caller["email"].split("@")[0] or "Member")[:60],
+        "exp": expires_at_ts,
+        "pin_hash": _hash_share_pin(share_id, clean_pin) if clean_pin else "",
+        "rec": recipient_label.strip()[:60],
+        "doc": {
+            "name": clean_name,
+            "category": doc_category.strip()[:40] or "Record",
+            "date": doc_date.strip()[:20],
+            "size": doc_size.strip()[:24],
+            "summary": doc_summary.strip()[:600],
+            "content": doc_content.strip()[:2400],
+        },
+    }
+    signed_token = _sign_otp_payload(token_payload)
+
+    if len(VAULT_SHARE_REGISTRY) >= VAULT_SHARE_MAX_ENTRIES:
+        oldest_key = next(iter(VAULT_SHARE_REGISTRY))
+        VAULT_SHARE_REGISTRY.pop(oldest_key, None)
+
+    VAULT_SHARE_REGISTRY[share_id] = {
+        "share_id": share_id,
+        "owner_uid": caller["uid"],
+        "doc_name": clean_name,
+        "recipient_label": token_payload["rec"],
+        "has_pin": bool(clean_pin),
+        "created_at": _now_utc().isoformat(),
+        "expires_at": expires_iso,
+        "revoked": False,
+        "revoked_at": None,
+        "audit": [],
+    }
+
+    return {
+        "share_id": share_id,
+        "token": signed_token,
+        "has_pin": bool(clean_pin),
+        "expires_at": expires_iso,
+        "ttl": ttl_key if ttl_key in VAULT_SHARE_TTL_OPTIONS else "24h",
+        "recipient_label": token_payload["rec"],
+        "revoked": False,
+        "audit": [],
+    }
+
+
+@app.post("/api/vault/share/access")
+@app.post("/vault/share/access")
+async def access_vault_share(
+    request: Request,
+    token: str = Form(...),
+    pin: str = Form(""),
+    viewer_note: str = Form(""),
+):
+    """Validates signature, expiry, revocation status, and optional PIN before returning shared document."""
+    payload = _verify_otp_token_signature(token.strip())
+    if not payload or not payload.get("sid") or not isinstance(payload.get("doc"), dict):
+        raise HTTPException(status_code=400, detail="Invalid or tampered share link.")
+
+    share_id = str(payload["sid"])
+    if int(time.time()) > int(payload.get("exp", 0)):
+        raise HTTPException(status_code=410, detail="This shared link has expired.")
+
+    record = VAULT_SHARE_REGISTRY.get(share_id)
+    if record and record.get("revoked"):
+        raise HTTPException(status_code=410, detail="This shared link has been revoked by its owner.")
+
+    expected_pin_hash = payload.get("pin_hash") or ""
+    if expected_pin_hash:
+        clean_pin = pin.strip()
+        if not clean_pin:
+            return {
+                "pin_required": True,
+                "share_id": share_id,
+                "doc_name": payload["doc"].get("name", "Shared document"),
+                "owner_name": payload.get("owner_name", "Member"),
+                "expires_at": datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc).isoformat(),
+            }
+        actual_hash = _hash_share_pin(share_id, clean_pin)
+        if not hmac.compare_digest(actual_hash, expected_pin_hash):
+            if record is not None:
+                record["audit"].append({
+                    "time": _now_utc().isoformat(),
+                    "event": "pin_failed",
+                    "viewer": viewer_note.strip()[:60] or _client_ip(request)[:24],
+                })
+                record["audit"] = record["audit"][-25:]
+            raise HTTPException(status_code=403, detail="Incorrect PIN for this shared document.")
+
+    if record is not None:
+        record["audit"].append({
+            "time": _now_utc().isoformat(),
+            "event": "viewed",
+            "viewer": viewer_note.strip()[:60] or _client_ip(request)[:24],
+        })
+        record["audit"] = record["audit"][-25:]
+
+    return {
+        "pin_required": False,
+        "share_id": share_id,
+        "owner_name": payload.get("owner_name", "Member"),
+        "recipient_label": payload.get("rec", ""),
+        "expires_at": datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc).isoformat(),
+        "document": payload["doc"],
+    }
+
+
+@app.post("/api/vault/share/revoke")
+@app.post("/vault/share/revoke")
+async def revoke_vault_share(
+    request: Request,
+    share_id: str = Form(...),
+):
+    """Revokes a previously created vault share link for the authenticated owner."""
+    caller = await _require_firebase_user(request)
+    clean_id = share_id.strip()
+    record = VAULT_SHARE_REGISTRY.get(clean_id)
+    if record:
+        if record.get("owner_uid") != caller["uid"]:
+            raise HTTPException(status_code=403, detail="Only the document owner can revoke this link.")
+        record["revoked"] = True
+        record["revoked_at"] = _now_utc().isoformat()
+        return {"revoked": True, "share_id": clean_id, "revoked_at": record["revoked_at"]}
+
+    VAULT_SHARE_REGISTRY[clean_id] = {
+        "share_id": clean_id,
+        "owner_uid": caller["uid"],
+        "revoked": True,
+        "revoked_at": _now_utc().isoformat(),
+        "audit": [],
+    }
+    return {"revoked": True, "share_id": clean_id, "revoked_at": VAULT_SHARE_REGISTRY[clean_id]["revoked_at"]}
+
+
+@app.get("/api/vault/share/{share_id}/audit")
+@app.get("/vault/share/{share_id}/audit")
+async def get_vault_share_audit(share_id: str, request: Request):
+    """Returns access audit events and revocation state for a share link owner."""
+    caller = await _require_firebase_user(request)
+    record = VAULT_SHARE_REGISTRY.get(share_id.strip())
+    if not record:
+        return {"share_id": share_id.strip(), "revoked": False, "audit": []}
+    if record.get("owner_uid") != caller["uid"]:
+        raise HTTPException(status_code=403, detail="Only the document owner can inspect this audit log.")
+    return {
+        "share_id": record["share_id"],
+        "revoked": bool(record.get("revoked")),
+        "revoked_at": record.get("revoked_at"),
+        "audit": record.get("audit", []),
+    }

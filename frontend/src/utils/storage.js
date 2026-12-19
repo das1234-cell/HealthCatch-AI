@@ -26,6 +26,43 @@ export function usePersistentState(key, initialValue) {
 
 export const PENDING_SIGNUP_KEY = 'hc_pending_signup';
 export const PENDING_EMAIL_LINK_KEY = 'hc_pending_email_link';
+export const DEMO_USAGE_KEY = 'hc_demo_usage';
+export const DEMO_AI_LIMIT = 3;
+export const DEMO_TRIAGE_LIMIT = 2;
+
+export function readDemoUsage() {
+  const fallback = { aiMessages: 0, triageChecks: 0 };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(DEMO_USAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      aiMessages: Math.max(0, Number(parsed?.aiMessages) || 0),
+      triageChecks: Math.max(0, Number(parsed?.triageChecks) || 0),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function incrementDemoUsage(field, setValueOverride = null) {
+  const current = readDemoUsage();
+  const nextVal =
+    setValueOverride !== null && setValueOverride !== undefined
+      ? Math.max(0, Number(setValueOverride) || 0)
+      : (current[field] || 0) + 1;
+  const updated = { ...current, [field]: nextVal };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(DEMO_USAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore storage errors
+    }
+    window.dispatchEvent(new CustomEvent('hc-demo-usage', { detail: updated }));
+  }
+  return updated;
+}
 
 export function getUserStoragePrefix(userSession) {
   return userSession?.uid ? `hc_${userSession.uid}` : 'hc_guest';

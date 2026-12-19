@@ -161,20 +161,20 @@ export function UserAvatar({ src, name = 'User', size = 36, style = {} }) {
 }
 
 // ── Quiet Surface Card ───────────────────────────────────────────────────
-export function Card({ children, style = {}, className = '', onClick }) {
+export function Card({ children, style = {}, className = '', onClick, ...props }) {
   return (
     <div
       onClick={onClick}
-      className={className}
+      className={className ? `hc-card ${className}` : 'hc-card'}
       style={{
         background: 'var(--bg-card)',
         border: '1px solid var(--border-hairline)',
         borderRadius: 16,
         padding: 20,
         boxShadow: 'var(--shadow-sm)',
-        transition: 'background-color 150ms var(--ease-out), border-color 150ms var(--ease-out)',
         ...style,
       }}
+      {...props}
     >
       {children}
     </div>
@@ -530,6 +530,7 @@ export function WeeklyActivityChart({ dailySteps, targetSteps, waterLiters, targ
                 style={{ cursor: 'default' }}
               >
                 <rect
+                  key={`${metric}-${d.day}`}
                   x={xCenter - barW / 2}
                   y={y}
                   width={barW}
@@ -538,7 +539,8 @@ export function WeeklyActivityChart({ dailySteps, targetSteps, waterLiters, targ
                   fill={fill}
                   stroke={isHovered && !d.isCurrent ? 'var(--text-muted)' : stroke}
                   strokeWidth={1}
-                  style={{ transition: 'opacity 140ms var(--ease-out)' }}
+                  className="hc-chart-bar"
+                  style={{ animationDelay: `${i * 35}ms` }}
                   opacity={hoveredIndex !== null && !isHovered ? 0.65 : 1}
                 />
                 <text
@@ -553,7 +555,7 @@ export function WeeklyActivityChart({ dailySteps, targetSteps, waterLiters, targ
                   {d.day}
                 </text>
                 {isHovered && (
-                  <g>
+                  <g className="hc-enter">
                     <rect
                       x={Math.min(chartW - 86, Math.max(padL, xCenter - 40))}
                       y={Math.max(0, y - 28)}
